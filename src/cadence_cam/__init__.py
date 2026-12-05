@@ -1,0 +1,22 @@
+"""cadence-cam: 跨平台 Agent-Native 3D 舞蹈虚拟摄影指导引擎。"""
+from __future__ import annotations
+
+from cadence_cam.bricks import BRICK_CATALOG, resolve_brick_id
+from cadence_cam.composer_and_argue import compose_camera, diagnose_camera, retarget_camera
+from cadence_cam.motion_graph_bank import learn_human_camera_corpus
+from cadence_cam.pmx_rig import RigMetrics, read_pmx_rig_metrics
+from cadence_cam.viewfinder_sheet import render_viewfinder_sheet
+
+__version__ = "0.1.0"
+__all__ = [
+    "BRICK_CATALOG",
+    "RigMetrics",
+    "__version__",
+    "compose_camera",
+    "diagnose_camera",
+    "learn_human_camera_corpus",
+    "read_pmx_rig_metrics",
+    "render_viewfinder_sheet",
+    "retarget_camera",
+    "resolve_brick_id",
+]
