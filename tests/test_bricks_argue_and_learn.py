@@ -109,7 +109,7 @@ def test_retarget_eliminates_180_roll_and_cli_json_error(tmp_path: Path, capsys)
     assert d0["metrics"]["max_roll_deg"] > 170.0
 
     fixed = tmp_path / "fixed_9x16.vmd"
-    rt = retarget_camera(mot, bad_cam, fixed, aspect="9:16", target_mode="social")
+    rt = retarget_camera(mot, bad_cam, fixed, aspect="9:16", target_mode="ai_ref")
     assert rt["after_metrics"]["max_roll_deg"] <= 10.5
     assert rt["after_metrics"]["torso_oob_rate"] < d0["metrics"]["torso_oob_rate"]
 

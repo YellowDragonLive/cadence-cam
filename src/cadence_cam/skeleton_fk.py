@@ -22,6 +22,7 @@ FK_REQUIRED_BONES: set[str] = {
     "左肩P", "右肩P", "左肩", "右肩",
     "左腕", "右腕", "左腕捩", "右腕捩",
     "左ひじ", "右ひじ", "左手捩", "右手捩",
+    "左足", "右足", "左ひざ", "右ひざ", "左足首", "右足首",
     "左足ＩＫ", "右足ＩＫ", "左足IK親", "右足IK親", "左足ＩＫ親", "右足ＩＫ親",
 }
 
@@ -192,17 +193,51 @@ def reconstruct_skeleton_trajectory(
     l_hand = l_elbow + quat_rotate_vec(q_le, np.tile([-al * 0.78, -al * 0.62, 0.0], (n, 1)))
     r_hand = r_elbow + quat_rotate_vec(q_re, np.tile([+al * 0.78, -al * 0.62, 0.0], (n, 1)))
 
-    foot_half = 0.9 * rig.height_scale
-    l_foot = root[:, :3] + lfoot_ik[:, :3] + np.array([-foot_half, 0.0, 0.0])
-    r_foot = root[:, :3] + rfoot_ik[:, :3] + np.array([+foot_half, 0.0, 0.0])
-    feet_mid = 0.5 * (l_foot + r_foot)
+    has_foot_ik = (
+        len(bones.get("左足ＩＫ", [])) > 1
+        or len(bones.get("右足ＩＫ", [])) > 1
+        or len(bones.get("左足IK親", [])) > 1
+        or len(bones.get("右足IK親", [])) > 1
+        or len(bones.get("左足ＩＫ親", [])) > 1
+        or len(bones.get("右足ＩＫ親", [])) > 1
+    )
+    has_fk_legs = len(bones.get("左足", [])) > 1 or len(bones.get("右足", [])) > 1
 
-    # 膝盖与大腿中段几何近似（锚定真实 PMX 膝高比例）
-    knee_ratio = float(np.clip(rig.knee_y / max(rig.hip_y, 1.0), 0.35, 0.65))
-    l_knee = l_foot + (hip + np.array([-foot_half, 0.0, 0.0]) - l_foot) * knee_ratio
-    r_knee = r_foot + (hip + np.array([+foot_half, 0.0, 0.0]) - r_foot) * knee_ratio
-    knee_mid = 0.5 * (l_knee + r_knee)
-    thigh_mid = 0.5 * (hip + knee_mid)
+    if (not has_foot_ik) and has_fk_legs:
+        lower = _s("下半身")
+        l_thigh, r_thigh = _s("左足"), _s("右足")
+        l_knee_b, r_knee_b = _s("左ひざ"), _s("右ひざ")
+        q_lower = quat_mul(q_pelvis, lower[:, 3:7])
+        q_lt = quat_mul(q_lower, l_thigh[:, 3:7])
+        q_rt = quat_mul(q_lower, r_thigh[:, 3:7])
+        q_lk = quat_mul(q_lt, l_knee_b[:, 3:7])
+        q_rk = quat_mul(q_rt, r_knee_b[:, 3:7])
+
+        hip_half = 0.95 * rig.height_scale
+        l_hip_p = hip + quat_rotate_vec(q_lower, np.tile([-hip_half, 0.0, 0.0], (n, 1)))
+        r_hip_p = hip + quat_rotate_vec(q_lower, np.tile([+hip_half, 0.0, 0.0], (n, 1)))
+        thigh_vec = np.tile([0.0, -max(1.0, rig.hip_y - rig.knee_y), 0.0], (n, 1))
+        shin_vec = np.tile([0.0, -max(1.0, rig.knee_y), 0.0], (n, 1))
+
+        l_knee = l_hip_p + quat_rotate_vec(q_lt, thigh_vec)
+        r_knee = r_hip_p + quat_rotate_vec(q_rt, thigh_vec)
+        l_foot = l_knee + quat_rotate_vec(q_lk, shin_vec)
+        r_foot = r_knee + quat_rotate_vec(q_rk, shin_vec)
+        feet_mid = 0.5 * (l_foot + r_foot)
+        knee_mid = 0.5 * (l_knee + r_knee)
+        thigh_mid = 0.5 * (hip + knee_mid)
+    else:
+        foot_half = 0.9 * rig.height_scale
+        l_foot = root[:, :3] + lfoot_ik[:, :3] + np.array([-foot_half, 0.0, 0.0])
+        r_foot = root[:, :3] + rfoot_ik[:, :3] + np.array([+foot_half, 0.0, 0.0])
+        feet_mid = 0.5 * (l_foot + r_foot)
+
+        # 膝盖与大腿中段几何近似（锚定真实 PMX 膝高比例）
+        knee_ratio = float(np.clip(rig.knee_y / max(rig.hip_y, 1.0), 0.35, 0.65))
+        l_knee = l_foot + (hip + np.array([-foot_half, 0.0, 0.0]) - l_foot) * knee_ratio
+        r_knee = r_foot + (hip + np.array([+foot_half, 0.0, 0.0]) - r_foot) * knee_ratio
+        knee_mid = 0.5 * (l_knee + r_knee)
+        thigh_mid = 0.5 * (hip + knee_mid)
 
     # ---- 计算 4 条逐拍身体动力学曲线（归一化 [0, 1]）----
     def _speed(pts: np.ndarray) -> np.ndarray:

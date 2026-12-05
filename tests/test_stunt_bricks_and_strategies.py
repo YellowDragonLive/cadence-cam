@@ -81,7 +81,7 @@ def test_stunt_bricks_registered_and_aliases_resolve() -> None:
     assert resolve_strategy_id("shenhe") == "cinema_shenhe"
     assert resolve_strategy_id("ai_continuous") == "intimate_fancam"
     assert resolve_strategy_id("mv_cuts") == "kpop_power_cut"
-    assert resolve_strategy_id("steady") == "ensemble_stage"
+    assert resolve_strategy_id("steady") == "poetic_scroll"
     assert resolve_strategy_id("古风") == "poetic_scroll"
 
 

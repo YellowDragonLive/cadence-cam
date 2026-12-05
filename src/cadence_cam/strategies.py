@@ -146,16 +146,16 @@ CAMERA_STRATEGY_PROFILES: dict[str, CameraStrategyProfile] = {
     ),
 }
 
-# 主仓工作台 5 预设与常用中文别名的统一映射表
+# 主仓工作台 8 预设与常用中文别名的统一映射表
 STRATEGY_ALIASES: dict[str, str] = {
     "auto": "auto",
     "shenhe": "cinema_shenhe",
     "cinema": "cinema_shenhe",
-    "tiktok": "cinema_shenhe",
     "神镜": "cinema_shenhe",
     "电影神镜": "cinema_shenhe",
     "fancam": "intimate_fancam",
     "intimate": "intimate_fancam",
+    "tiktok": "intimate_fancam",
     "ai_continuous": "intimate_fancam",
     "女友视角": "intimate_fancam",
     "直拍": "intimate_fancam",
@@ -167,12 +167,12 @@ STRATEGY_ALIASES: dict[str, str] = {
     "poetic": "poetic_scroll",
     "scroll": "poetic_scroll",
     "guofeng": "poetic_scroll",
-    "medium": "poetic_scroll",
+    "steady": "poetic_scroll",
     "古风": "poetic_scroll",
     "画卷": "poetic_scroll",
     "ensemble": "ensemble_stage",
     "stage": "ensemble_stage",
-    "steady": "ensemble_stage",
+    "medium": "ensemble_stage",
     "稳像": "ensemble_stage",
     "全景": "ensemble_stage",
 }

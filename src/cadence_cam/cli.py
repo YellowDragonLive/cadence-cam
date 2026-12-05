@@ -12,6 +12,7 @@ from cadence_cam.bricks import BRICK_CATALOG
 from cadence_cam.composer_and_argue import compose_camera, diagnose_camera, retarget_camera
 from cadence_cam.motion_graph_bank import learn_human_camera_corpus
 from cadence_cam.platform_paths import get_default_bank_path
+from cadence_cam.retarget_and_diagnose import batch_retarget_corpus
 from cadence_cam.session_state import get_state_file_path, load_session_state, update_session_state
 from cadence_cam.strategies import CAMERA_STRATEGY_PROFILES, compose_strategy_pack
 from cadence_cam.viewfinder_sheet import render_viewfinder_sheet
@@ -96,6 +97,31 @@ def _cmd_retarget(args: argparse.Namespace) -> int:
         last_motion=str(Path(args.motion).resolve()),
         last_camera=res["out_vmd"],
         last_pmx=str(Path(args.pmx).expanduser().resolve()) if args.pmx else "",
+    )
+    _emit(res, bool(args.json))
+    return 0
+
+
+def _cmd_batch_retarget(args: argparse.Namespace) -> int:
+    pairs: list[dict[str, Any]] = []
+    if not args.clean:
+        if not args.pairs_json:
+            raise ValueError("batch-retarget 需要提供 --pairs-json（或在回滚时使用 --clean --manifest）")
+        p = Path(args.pairs_json)
+        if not p.is_file():
+            raise FileNotFoundError(f"输入 pairs JSON 不存在: {p}")
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(raw, list):
+            raise ValueError("--pairs-json 内容必须为 JSON 列表")
+        pairs = raw
+    res = batch_retarget_corpus(
+        pairs,
+        manifest_path=args.manifest or None,
+        aspect=args.aspect,
+        target_mode=args.target,
+        dry_run=bool(args.dry_run),
+        clean=bool(args.clean),
+        overwrite=bool(args.overwrite),
     )
     _emit(res, bool(args.json))
     return 0
@@ -265,6 +291,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_rt.add_argument("--sheet", action=argparse.BooleanOptionalAction, default=True)
     p_rt.add_argument("--json", action="store_true")
     p_rt.set_defaults(func=_cmd_retarget)
+
+    p_br = sub.add_parser("batch-retarget", help="批量将语料库 16:9 相机安全重构为 9:16 竖屏相机 VMD（含门禁与 clean 回滚）")
+    p_br.add_argument("--pairs-json", default="", help="输入 JSON 列表文件，每项含 motion_vmd/camera_vmd(/pmx_path/out_vmd)")
+    p_br.add_argument("--manifest", default="", help="输出/回滚清单 JSON 路径")
+    p_br.add_argument("--aspect", default="9:16")
+    p_br.add_argument("--target", choices=("social", "ai_ref"), default="social")
+    p_br.add_argument("--dry-run", action="store_true")
+    p_br.add_argument("--clean", action="store_true", help="按 --manifest 安全清理已生成的 *_9x16.vmd 并清空清单")
+    p_br.add_argument("--overwrite", action="store_true")
+    p_br.add_argument("--json", action="store_true")
+    p_br.set_defaults(func=_cmd_batch_retarget)
 
     p_cp = sub.add_parser("compose", help="积木化编排全新镜头 VMD（支持 5 大氛围策略 / 同舞多版本 / 导演 --plan / DP Argue）")
     p_cp.add_argument("motion", help="人体动作 .vmd 路径")
