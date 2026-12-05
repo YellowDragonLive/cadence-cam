@@ -8,10 +8,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from cadence_cam.bricks import BRICK_CATALOG
 from cadence_cam.composer_and_argue import compose_camera, diagnose_camera, retarget_camera
 from cadence_cam.motion_graph_bank import learn_human_camera_corpus
 from cadence_cam.platform_paths import get_default_bank_path
 from cadence_cam.session_state import get_state_file_path, load_session_state, update_session_state
+from cadence_cam.strategies import CAMERA_STRATEGY_PROFILES, compose_strategy_pack
 from cadence_cam.viewfinder_sheet import render_viewfinder_sheet
 
 
@@ -100,6 +102,27 @@ def _cmd_retarget(args: argparse.Namespace) -> int:
 
 
 def _cmd_compose(args: argparse.Namespace) -> int:
+    if args.pack_out_dir:
+        strats = [s.strip() for s in str(args.pack_strategies or "").split(",") if s.strip()] or None
+        pack_res = compose_strategy_pack(
+            args.motion,
+            args.pack_out_dir,
+            strategies=strats,
+            pmx_path=args.pmx or None,
+            aspect=args.aspect,
+            target_mode=args.target,
+            start_frame=args.start_frame,
+            end_frame=args.end_frame,
+            beats_json=args.beats_json or None,
+            outro_mode=args.outro_mode,
+            render_sheets=bool(args.sheet),
+        )
+        _emit(pack_res, bool(args.json))
+        return 0
+
+    if not args.out:
+        raise ValueError("单镜头编排必须提供 -o/--out 输出路径（或使用 --pack-out-dir 批量生成多策略包）")
+
     res = compose_camera(
         args.motion,
         args.out,
@@ -107,6 +130,8 @@ def _cmd_compose(args: argparse.Namespace) -> int:
         legacy_camera_vmd=args.legacy_camera or None,
         plan_str=args.plan or None,
         genre=args.genre,
+        strategy=args.strategy,
+        edition=int(args.edition),
         aspect=args.aspect,
         target_mode=args.target,
         director_mode=args.director_mode,
@@ -178,6 +203,31 @@ def _cmd_session(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_strategies(args: argparse.Namespace) -> int:
+    _emit(
+        {
+            "ok": True,
+            "command": "strategies",
+            "strategy_count": len(CAMERA_STRATEGY_PROFILES),
+            "brick_count": len(BRICK_CATALOG),
+            "strategies": [p.to_dict() for p in CAMERA_STRATEGY_PROFILES.values()],
+            "bricks": [
+                {
+                    "brick_id": b.brick_id,
+                    "zh_name": b.zh_name,
+                    "category": b.category,
+                    "focus": b.focus,
+                    "rig_move": b.rig_move,
+                    "force_hard_cut": b.force_hard_cut,
+                }
+                for b in BRICK_CATALOG.values()
+            ],
+        },
+        bool(args.json),
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = _JsonAwareParser(
         prog="cadence-cam",
@@ -216,13 +266,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_rt.add_argument("--json", action="store_true")
     p_rt.set_defaults(func=_cmd_retarget)
 
-    p_cp = sub.add_parser("compose", help="积木化编排全新镜头 VMD（支持自动排单 / 导演 --plan / DP Argue 协商）")
+    p_cp = sub.add_parser("compose", help="积木化编排全新镜头 VMD（支持 5 大氛围策略 / 同舞多版本 / 导演 --plan / DP Argue）")
     p_cp.add_argument("motion", help="人体动作 .vmd 路径")
-    p_cp.add_argument("-o", "--out", required=True, help="输出相机 .vmd 路径")
+    p_cp.add_argument("-o", "--out", default="", help="输出相机 .vmd 路径（与 --pack-out-dir 二选一）")
     p_cp.add_argument("--pmx", default="", help="角色 .pmx 路径（精确读取真实身高）")
     p_cp.add_argument("--legacy-camera", default="", help="可选：原厂相机 .vmd（供 Keep_Legacy_Slice 混搭）")
     p_cp.add_argument("--plan", default="", help="导演积木串（如 'intro:Establish_Full | mid:Low_Power | outro:Ending_Fairy_CU'）")
     p_cp.add_argument("--genre", choices=("kpop", "jazz", "hiphop", "guofeng", "acg"), default="kpop")
+    p_cp.add_argument("--strategy", default="auto", help="电影氛围策略（auto/cinema_shenhe/intimate_fancam/kpop_power_cut/poetic_scroll/ensemble_stage）")
+    p_cp.add_argument("--edition", type=int, default=0, help="同舞多版本序号（0/1/2...，自动镜像机位象限并轮换变体积木）")
+    p_cp.add_argument("--pack-out-dir", default="", help="可选：一键输出同舞多策略镜头包目录（默认 3 套正交氛围）")
+    p_cp.add_argument("--pack-strategies", default="", help="配合 --pack-out-dir 逗号分隔指定策略列表")
     p_cp.add_argument("--aspect", default="9:16")
     p_cp.add_argument("--target", choices=("social", "ai_ref"), default="social")
     p_cp.add_argument("--director-mode", choices=("negotiate", "strict"), default="negotiate")
@@ -252,6 +306,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_se = sub.add_parser("session", help="查看会话记忆与默认先验库路径")
     p_se.add_argument("--json", action="store_true")
     p_se.set_defaults(func=_cmd_session)
+
+    p_st = sub.add_parser("strategies", help="列出全部 5 大氛围运镜策略与 21 块镜头积木目录")
+    p_st.add_argument("--json", action="store_true")
+    p_st.set_defaults(func=_cmd_strategies)
 
     return ap
 

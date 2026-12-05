@@ -37,6 +37,13 @@ from cadence_cam.retarget_and_diagnose import (
     parse_aspect_ratio,
     retarget_camera,
 )
+from cadence_cam.strategies import (
+    CameraStrategyProfile,
+    anchor_stunt_windows,
+    build_strategy_brick_items,
+    resolve_strategy_id,
+)
+from cadence_cam.stunt_bricks import blend_camera_transition_spherical
 from cadence_cam.skeleton_fk import FK_REQUIRED_BONES, reconstruct_skeleton_trajectory
 from cadence_cam.vmd_io import (
     read_vmd_bones,
@@ -211,7 +218,7 @@ def _allocate_brick_windows(
     last_is_outro = (
         k_cnt >= 2
         and (n / FPS) >= 12.0
-        and items[-1]["spec"].brick_id in ("Ending_Fairy_CU", "Pullback_Wide_Outro")
+        and items[-1]["spec"].brick_id in ("Ending_Fairy_CU", "Pullback_Wide_Outro", "Contrast_Extreme_Wide_Outro")
     )
     if last_is_outro:
         outro_f = int(round(2.1 * FPS))
@@ -377,6 +384,8 @@ def compose_camera(
     legacy_camera_vmd: Path | str | None = None,
     plan_str: str | None = None,
     genre: str = "kpop",
+    strategy: str = "auto",
+    edition: int = 0,
     aspect: str | float = "9:16",
     target_mode: str = "social",
     director_mode: str = "negotiate",
@@ -398,8 +407,12 @@ def compose_camera(
 
     explicit_director = bool(plan_str and plan_str.strip())
     outro_norm = str(outro_mode or "none").strip().lower()
+    resolved_strategy = resolve_strategy_id(strategy)
+    strategy_profile: CameraStrategyProfile | None = None
     if explicit_director:
         raw_items = _parse_plan_string(str(plan_str))
+    elif resolved_strategy != "auto":
+        strategy_profile, raw_items = build_strategy_brick_items(resolved_strategy, n, edition=edition)
     else:
         # 自动排单：17~25s 快歌采用 6 镜紧凑对偶编排（标杆 1 pullback_wide 近起远收 / 标杆 2 远起近收）
         g_low = genre.lower()
@@ -437,12 +450,14 @@ def compose_camera(
 
     beats_f, downbeats_f = _load_beats_frames(beats_json, sf, n)
     allocated = _allocate_brick_windows(raw_items, skel, beats_f=beats_f, downbeats_f=downbeats_f)
+    if strategy_profile is not None:
+        allocated = anchor_stunt_windows(allocated, skel)
 
-    # 弯腰低头禁怼脸自动降级保护：避免在深弯腰/甩头拍到头皮与裙底
+    # 弯腰低头禁怼脸自动降级保护：避免在深弯腰/甩头拍到头皮与裙底（特技积木自带高位过渡不误降）
     if not explicit_director:
         sc_h = float(rig.height_scale)
         for seg in allocated:
-            if seg["spec"].focus == "face_cu":
+            if seg["spec"].focus == "face_cu" and seg["spec"].brick_id == "Ending_Fairy_CU":
                 s0_c, s1_c = seg["s0"], seg["s1"]
                 min_fh = float(np.min(skel["face"][s0_c:s1_c, 1] - skel["hip"][s0_c:s1_c, 1]))
                 min_hf_y = float(np.min(skel["head_forward"][s0_c:s1_c, 1])) if "head_forward" in skel else 0.0
@@ -493,14 +508,22 @@ def compose_camera(
         m_style = retrieve_master_style(spec.brick_id, dur_s, k_vec, bank)
 
         if spec.rig_move == "legacy" and legacy_s30 is not None:
-            cam_full[s0:s1] = legacy_s30[s0:s1]
+            seg_leg = legacy_s30[s0:s1].copy()
+            if target_mode == "ai_ref" and len(seg_leg) > 0:
+                lpos, ltgt, _, _, _, lfov = vmd_cam_to_three_basis(seg_leg)
+                lroll = compute_true_screen_roll_rad(seg_leg)
+                max_r = math.radians(1.8)
+                lroll_safe = max_r * np.tanh(lroll / max(max_r, 1e-4))
+                seg_leg = three_pose_to_vmd_cam(lpos, ltgt, fov_deg=lfov, roll_rad=lroll_safe)
+            cam_full[s0:s1] = seg_leg
             if target_mode == "social":
                 for lc in legacy_cuts:
                     if s0 < lc < s1:
                         hard_cuts.append(lc)
         else:
-            # 相邻非特写镜头交替施加轻量正反打水平偏角，避免单侧死盯
-            alt_yaw = (12.0 if (idx % 2 == 0) else -12.0) if (not explicit_director and idx > 0 and spec.focus not in ("face_cu", "hands_face")) else 0.0
+            # 相邻非特写镜头交替施加轻量正反打水平偏角，奇数 edition 自动镜像水平象限实现同舞正交
+            az_mirror = -1.0 if (int(edition) % 2 == 1) else 1.0
+            alt_yaw = (12.0 if (idx % 2 == 0) else -12.0) * az_mirror if (not explicit_director and idx > 0 and spec.focus not in ("face_cu", "hands_face")) else 0.0
             cam_full[s0:s1] = synthesize_brick_segment(
                 spec,
                 skel,
@@ -511,26 +534,24 @@ def compose_camera(
                 master_style=m_style,
                 pitch_override_deg=seg.get("pitch_override"),
                 yaw_offset_deg=alt_yaw,
+                azimuth_mirror=az_mirror,
             )
 
         for fi in range(s0, s1):
             interp_map[fi] = m_style["interp24"]
 
         if idx > 0:
-            if target_mode == "social":
+            use_hard_cut = (target_mode != "ai_ref") and (
+                bool(spec.force_hard_cut)
+                or (strategy_profile is None)
+                or (strategy_profile.cut_style == "hard")
+            )
+            if use_hard_cut:
                 hard_cuts.append(s0)
             else:
-                # ai_ref 零硬切：交界前后 12 帧做五次多项式丝滑插值过渡
+                # 零硬切 / 丝滑长镜头：在球坐标轨道弧线上做五次多项式过渡（绕人弧线永不穿胸且零寄生滚转）
                 blend = min(12, (s1 - s0) // 3, (allocated[idx - 1]["s1"] - allocated[idx - 1]["s0"]) // 3)
-                if blend >= 2:
-                    a_val = cam_full[s0 - blend].copy()
-                    b_val = cam_full[min(n - 1, s0 + blend)].copy()
-                    for k_i in range(-blend, blend + 1):
-                        pos_k = s0 + k_i
-                        if 0 <= pos_k < n:
-                            t = (k_i + blend) / float(2 * blend)
-                            w = t * t * t * (10.0 + t * (-15.0 + 6.0 * t))
-                            cam_full[pos_k] = a_val * (1.0 - w) + b_val * w
+                blend_camera_transition_spherical(cam_full, s0, blend)
 
         shot_plan_report.append({
             "index": idx,
@@ -562,6 +583,8 @@ def compose_camera(
         "schema": "cadence_cam_plan_v1",
         "aspect": str(aspect),
         "target_mode": target_mode,
+        "strategy": resolved_strategy,
+        "edition": int(edition),
         "outro_mode": str(outro_mode),
         "beats_aligned": beats_actually_snapped,
         "rig": rig.to_dict(),
@@ -581,6 +604,8 @@ def compose_camera(
         "keyframes": write_info["cameras"],
         "aspect": str(aspect),
         "target_mode": target_mode,
+        "strategy": resolved_strategy,
+        "edition": int(edition),
         "outro_mode": str(outro_mode),
         "beats_aligned": beats_actually_snapped,
         "rig": rig.to_dict(),

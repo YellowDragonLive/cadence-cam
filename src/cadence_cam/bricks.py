@@ -14,6 +14,7 @@ from typing import Any
 import numpy as np
 
 from cadence_cam.projection_and_shield import three_pose_to_vmd_cam
+from cadence_cam.stunt_bricks import STUNT_RIG_MOVES, synthesize_stunt_brick
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,7 @@ class ShotBrickSpec:
     required_kinetic: str | None = None  # leg_power | hand_detail | spin_air
     min_kinetic_score: float = 0.0
     ai_safe_move: str | None = None  # ai_ref 模式下自动降级的安全运动方式
+    force_hard_cut: bool = False  # True 时在非 ai_ref 模式下于段首强制 Δ1帧 硬切
 
 
 BRICK_CATALOG: dict[str, ShotBrickSpec] = {
@@ -131,6 +133,29 @@ BRICK_CATALOG: dict[str, ShotBrickSpec] = {
         pitch_deg=-4.0, yaw_deg=78.0, fov_deg=26.0, fill_ratio=0.74,
         rig_move="dolly_in", move_strength=0.10, min_dur_sec=2.0,
     ),
+    # ---- 4 块电影级特技名场面积木 (Cinematic Stunt Bricks v0.2) ----
+    "Hand_Frame_Intro": ShotBrickSpec(
+        "Hand_Frame_Intro", "前景手势破焦开场(85mm长焦)", "special", "face_cu",
+        pitch_deg=-1.5, yaw_deg=7.0, fov_deg=23.0, fill_ratio=0.66,
+        rig_move="hand_frame", move_strength=0.14, accent="breath", min_dur_sec=1.5,
+    ),
+    "Spine_Dutch_Groove": ShotBrickSpec(
+        "Spine_Dutch_Groove", "脊柱跟随荷兰斜角(Dutch Roll)", "special", "waist_up",
+        pitch_deg=-7.0, yaw_deg=18.0, fov_deg=26.0, fill_ratio=0.74,
+        rig_move="spine_dutch", move_strength=0.16, accent="roll_subtle", min_dur_sec=1.6,
+    ),
+    "Whip_Orbit_Snap_CU": ShotBrickSpec(
+        "Whip_Orbit_Snap_CU", "借转身高位甩镜冲脸急刹", "special", "face_cu",
+        pitch_deg=8.0, yaw_deg=12.0, fov_deg=24.0, fill_ratio=0.68,
+        rig_move="whip_snap_cu", move_strength=0.65, min_dur_sec=1.8,
+        required_kinetic="spin_air", min_kinetic_score=0.0,
+    ),
+    "Contrast_Extreme_Wide_Outro": ShotBrickSpec(
+        "Contrast_Extreme_Wide_Outro", "尾拍硬切极远景孤影留白", "emotion", "full_body",
+        pitch_deg=3.5, yaw_deg=0.0, fov_deg=26.0, fill_ratio=0.36,
+        rig_move="extreme_wide_hold", move_strength=0.05, min_dur_sec=1.4,
+        force_hard_cut=True,
+    ),
 }
 
 BRICK_ALIASES: dict[str, str] = {
@@ -185,6 +210,21 @@ BRICK_ALIASES: dict[str, str] = {
     "silhouette": "Silhouette_Rim_Profile",
     "profile": "Silhouette_Rim_Profile",
     "侧颜": "Silhouette_Rim_Profile",
+    "hand_frame": "Hand_Frame_Intro",
+    "手势破焦": "Hand_Frame_Intro",
+    "前景手势": "Hand_Frame_Intro",
+    "spine_dutch": "Spine_Dutch_Groove",
+    "dutch": "Spine_Dutch_Groove",
+    "脊柱斜角": "Spine_Dutch_Groove",
+    "荷兰斜角": "Spine_Dutch_Groove",
+    "whip_snap": "Whip_Orbit_Snap_CU",
+    "whip_orbit": "Whip_Orbit_Snap_CU",
+    "甩镜冲脸": "Whip_Orbit_Snap_CU",
+    "转身甩镜": "Whip_Orbit_Snap_CU",
+    "extreme_wide": "Contrast_Extreme_Wide_Outro",
+    "extreme_wide_outro": "Contrast_Extreme_Wide_Outro",
+    "极远景硬切": "Contrast_Extreme_Wide_Outro",
+    "孤影留白": "Contrast_Extreme_Wide_Outro",
 }
 
 
@@ -383,9 +423,24 @@ def synthesize_brick_segment(
     master_style: dict[str, Any] | None = None,
     pitch_override_deg: float | None = None,
     yaw_offset_deg: float = 0.0,
+    azimuth_mirror: float = 1.0,
 ) -> np.ndarray:
     """将单块 `ShotBrickSpec` 结合 Toric 屏幕约束与人类大师韵律参数求解为 `(L, 8)` VMD 相机轨。"""
-    length = max(1, s1 - s0)
+    if s1 <= s0:
+        return np.zeros((0, 8), dtype=np.float64)
+    if spec.rig_move in STUNT_RIG_MOVES:
+        return synthesize_stunt_brick(
+            spec,
+            skel,
+            s0,
+            s1,
+            aspect=aspect,
+            target_mode=target_mode,
+            pitch_override_deg=pitch_override_deg,
+            yaw_offset_deg=yaw_offset_deg,
+            azimuth_mirror=azimuth_mirror,
+        )
+    length = int(s1 - s0)
     u = np.linspace(0.0, 1.0, length, dtype=np.float64)
     # 丝滑五次多项式时间推进曲线（模仿人类摄影师起停缓震）
     u_smooth = u * u * u * (10.0 + u * (-15.0 + 6.0 * u))
@@ -431,11 +486,13 @@ def synthesize_brick_segment(
         ms_curve = np.interp(u, np.linspace(0.0, 1.0, len(master_style["dist_ratio_curve"])), master_style["dist_ratio_curve"])
         dist_base = dist_base * (0.75 + 0.25 * np.clip(ms_curve, 0.78, 1.28))
 
+    mirror = -1.0 if azimuth_mirror < 0 else 1.0
+    base_yaw_deg = float(spec.yaw_deg) * mirror
     pitch_deg = float(spec.pitch_deg if pitch_override_deg is None else pitch_override_deg)
-    if spec.focus in ("face_cu", "hands_face", "waist_up") and abs(float(spec.yaw_deg)) < 45.0:
-        yaw_deg = _solve_unoccluded_face_yaw_deg(skel, s0, s1, float(spec.yaw_deg) + float(yaw_offset_deg))
+    if spec.focus in ("face_cu", "hands_face", "waist_up") and abs(base_yaw_deg) < 45.0:
+        yaw_deg = _solve_unoccluded_face_yaw_deg(skel, s0, s1, base_yaw_deg + float(yaw_offset_deg))
     else:
-        yaw_deg = float(spec.yaw_deg) + float(yaw_offset_deg)
+        yaw_deg = base_yaw_deg + float(yaw_offset_deg)
     move = spec.ai_safe_move if (target_mode == "ai_ref" and spec.ai_safe_move) else spec.rig_move
     strength = float(spec.move_strength) * (0.65 if target_mode == "ai_ref" else 1.0)
 

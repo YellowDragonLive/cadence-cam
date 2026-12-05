@@ -1,6 +1,6 @@
 ---
 name: cadence-cam
-description: 跨平台 3D 舞蹈虚拟摄影指导（Win/macOS/Linux 统一 `bin/cadence-cam`）。支持 2010s 老镜头竖屏 9:16 重构、12+4 镜头积木编排（含大腿仰拍/男友视角 POV/子弹时间）、非大模型人类运镜模仿学习、DP Argue 协商与 0.3s 线框取景器审查。不用于音频切歌（交 cadence-cut）、视频后期特效（交 cadence-post）或 3D 渲染（交 vmd-studio）。
+description: 跨平台 3D 舞蹈虚拟摄影指导（Win/macOS/Linux 统一 `bin/cadence-cam`）。支持 2010s 老镜头竖屏 9:16 重构、21 块镜头积木编排（含申鹤同款手势破焦/脊柱斜角/转身甩镜冲脸/尾拍硬切极远景孤影）、5 大氛围运镜策略与同舞多版本正交发包、DP Argue 协商与 0.3s 线框取景器审查。不用于音频切歌（交 cadence-cut）、视频后期特效（交 cadence-post）或 3D 渲染（交 vmd-studio）。
 ---
 
 # Cadence-Cam · 跨平台 3D 舞蹈虚拟摄影指导
@@ -16,8 +16,10 @@ description: 跨平台 3D 舞蹈虚拟摄影指导（Win/macOS/Linux 统一 `bin
 | 离线学习 2010s 人类手 K 镜头库 | `bin/cadence-cam learn --corpus-dir <library_dir> --json` |
 | 体检老镜头在 9:16 下是否出画/倒立 | `bin/cadence-cam diagnose <motion.vmd> <cam.vmd> --pmx <role.pmx> --aspect 9:16 --json` |
 | 将老 16:9 镜头重构为 9:16 竖屏 | `bin/cadence-cam retarget <motion.vmd> <cam.vmd> -o <out.vmd> --pmx <role.pmx> --target social\|ai_ref --json` |
-| 无特殊要求：按舞种自动搭积木 | `bin/cadence-cam compose <motion.vmd> -o <out.vmd> --pmx <role.pmx> --genre kpop --aspect 9:16 --json` |
-| 有导演要求：按积木串搭镜头 | `bin/cadence-cam compose <motion.vmd> -o <out.vmd> --pmx <role.pmx> --plan "intro:Establish_Full \| mid:Low_Power \| outro:Ending_Fairy_CU" --json` |
+| 按氛围策略一键出片（5 大策略） | `bin/cadence-cam compose <motion.vmd> -o <out.vmd> --pmx <role.pmx> --strategy cinema_shenhe --edition 0 --json` |
+| 同舞一键出 3 套正交氛围镜头包 | `bin/cadence-cam compose <motion.vmd> --pack-out-dir <dir> --pmx <role.pmx> --aspect 9:16 --json` |
+| 查看全部 5 大策略与 21 块积木 | `bin/cadence-cam strategies --json` |
+| 有导演要求：按积木串搭镜头 | `bin/cadence-cam compose <motion.vmd> -o <out.vmd> --pmx <role.pmx> --plan "intro:Hand_Frame_Intro \| mid:Whip_Orbit_Snap_CU \| outro:Contrast_Extreme_Wide_Outro" --json` |
 | 0.3s 线框取景器肉眼审镜 | `bin/cadence-cam sheet <motion.vmd> <cam.vmd> --pmx <role.pmx> --aspect 9:16 --json` |
 
 ## DP Argue 协商与 Fatal Veto 红线

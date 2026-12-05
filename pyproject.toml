@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cadence-cam"
-version = "0.1.0"
+version = "0.2.0"
 description = "Cross-platform Agent-Native 3D dance virtual cinematographer: composable shot bricks, non-LLM human camera motion graphs, 3-stage collision shield, DP argue protocol & 0.3s CPU viewfinder sheets."
 readme = "README.md"
 license = { text = "MIT" }

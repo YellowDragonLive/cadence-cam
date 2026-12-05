@@ -224,11 +224,39 @@ def reconstruct_skeleton_trajectory(
     hand_spd = _speed(l_hand) + _speed(r_hand)
     hand_detail_raw = near_face * np.minimum(hand_spd / 0.8, 1.5)
 
-    # 转身角速度 + 双脚腾空高度（触发子弹时间 / 背影回眸）
+    # 转身角速度（有符号 + 绝对值）+ 双脚腾空高度（触发子弹时间 / 甩镜冲脸 / 背影回眸）
     yaw_series = np.arctan2(body_forward[:, 0], -body_forward[:, 2])
-    yaw_vel = np.abs(np.diff(np.unwrap(yaw_series), prepend=yaw_series[0]))
+    yaw_unwrapped = np.unwrap(yaw_series)
+    yaw_vel_raw = np.diff(yaw_unwrapped, prepend=yaw_unwrapped[0])
+    yaw_vel = np.abs(yaw_vel_raw)
+    yaw_vel_signed = gaussian_filter1d(yaw_vel_raw, sigma=1.5) if n >= 3 else yaw_vel_raw.copy()
     air_h = np.maximum(0.0, np.minimum(l_foot[:, 1], r_foot[:, 1]) - 0.8)
     spin_air_raw = 2.0 * yaw_vel + 0.8 * air_h
+
+    # 脊柱横向侧倾角（相对角色身体侧向轴投影，对转身 90°/180° 完全旋转不变）
+    spine_up = quat_rotate_vec(q_upper2, up)
+    body_right = np.cross(body_forward, up)
+    br_norm = np.linalg.norm(body_right, axis=-1, keepdims=True)
+    body_right = np.where(br_norm > 1e-5, body_right / np.maximum(br_norm, 1e-5), np.array([1.0, 0.0, 0.0]))
+    lateral_proj = np.einsum("nj,nj->n", spine_up, body_right)
+    torso_tilt_raw = np.arctan2(lateral_proj, np.maximum(spine_up[:, 1], 0.15))
+    torso_tilt_rad = gaussian_filter1d(torso_tilt_raw, sigma=3.0) if n >= 5 else torso_tilt_raw.copy()
+    spine_tilt_abs = np.abs(torso_tilt_rad)
+    spine_tilt_curve = _norm_curve(spine_tilt_abs, sigma=3.0) if float(np.max(spine_tilt_abs)) >= 0.05 else np.zeros(n, dtype=np.float64)
+
+    # 前伸手势破焦曲线：检测左右手伸向脸前眼线区（驱动 Hand_Frame_Intro 前景手势破焦开场）
+    sc = rig.height_scale
+    l_proj = np.einsum("nj,nj->n", l_hand - face, head_forward)
+    r_proj = np.einsum("nj,nj->n", r_hand - face, head_forward)
+    y_lo_hand = chest[:, 1] - 2.5 * sc
+    y_hi_hand = head_top[:, 1] + 2.5 * sc
+    l_in_band = np.exp(-np.maximum(0.0, np.maximum(y_lo_hand - l_hand[:, 1], l_hand[:, 1] - y_hi_hand)) / max(1.5 * sc, 1e-4))
+    r_in_band = np.exp(-np.maximum(0.0, np.maximum(y_lo_hand - r_hand[:, 1], r_hand[:, 1] - y_hi_hand)) / max(1.5 * sc, 1e-4))
+    l_reach = np.maximum(0.0, l_proj - 1.2 * sc) * l_in_band
+    r_reach = np.maximum(0.0, r_proj - 1.2 * sc) * r_in_band
+    raw_reach = np.maximum(l_reach, r_reach)
+    hand_front_reach = _norm_curve(raw_reach, sigma=2.0) if float(np.max(raw_reach)) >= 0.8 * sc else np.zeros(n, dtype=np.float64)
+    lead_hand_is_right = (r_reach >= l_reach)
 
     # 朝向相机前冲速度（-Z 方向加速靠近镜头）
     approach_raw = np.maximum(0.0, -np.diff(hip[:, 2], prepend=hip[0, 2]))
@@ -269,9 +297,16 @@ def reconstruct_skeleton_trajectory(
             "hand_detail": _norm_curve(hand_detail_raw, sigma=4.5),
             "spin_air": _norm_curve(spin_air_raw, sigma=3.5),
             "approach_vel": _norm_curve(approach_raw, sigma=3.0),
+            "yaw_unwrapped": yaw_unwrapped,
+            "yaw_vel_signed": yaw_vel_signed,
+            "torso_tilt_rad": torso_tilt_rad,
+            "spine_tilt": spine_tilt_curve,
+            "hand_front_reach": hand_front_reach,
+            "lead_hand_is_right": lead_hand_is_right,
             "raw_leg_mean": round(float(np.mean(leg_power_raw)), 4),
             "raw_hand_mean": round(float(np.mean(hand_detail_raw)), 4),
             "raw_spin_mean": round(float(np.mean(spin_air_raw)), 4),
             "raw_air_max": round(float(np.max(air_h)) if len(air_h) else 0.0, 3),
+            "raw_tilt_max_deg": round(float(np.degrees(np.max(spine_tilt_abs))) if n else 0.0, 2),
         },
     }

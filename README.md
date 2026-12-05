@@ -10,7 +10,8 @@
 - **绝对禁区（绝不越界）**：**绝不解码音频波形、绝不修改人体动作骨骼、绝不碰 Three.js 渲染与 2D 像素滤镜、绝不横向依赖其它四仓**。双平台入口：`bin/cadence-cam`（POSIX）/ `bin/cadence-cam.cmd`（Windows）。
 
 ## 核心特性
-- **积木化编排（Composable Shot Bricks）**：内置 12 块工业界黄金积木（含 `Low_Power` 大腿发力 from below、`Body_Scan_Up`、`Ending_Fairy_CU`）+ 4 块独特创意积木（`Stage_Interaction_POV` 第一人称男友视角、`Bullet_Time_Orbit` 环绕子弹时间、`Keep_Legacy_Slice`、`Silhouette_Rim_Profile`）。
+- **积木化编排（21 块 Composable Shot Bricks）**：内置 13 块工业界黄金积木 + 4 块创意积木 + 4 块电影级特技名场面积木（`Hand_Frame_Intro` 前景手势破焦、`Spine_Dutch_Groove` 脊柱跟随荷兰斜角、`Whip_Orbit_Snap_CU` 借转身甩镜冲脸急刹、`Contrast_Extreme_Wide_Outro` 尾拍 Δ1帧硬切极远景孤影）。
+- **5 大电影氛围运镜策略 & 同舞多版本正交发包**：内置 `cinema_shenhe` / `intimate_fancam` / `kpop_power_cut` / `poetic_scroll` / `ensemble_stage`，支持 `--edition 0|1|2` 自动镜像机位象限及 `--pack-out-dir` 一键同舞出 3 套绝不撞机位的氛围镜头包。
 - **非大模型人类大师运镜模仿学习（SIGGRAPH *Camera Motion Graphs*）**：`learn` 子命令离线挖掘 2010s 人类手 K 镜头语料库，提纯 24 字节 Bezier 加减速手柄与 Toric 相对距离韵律，`< 50ms` 纯 CPU k-NN 检索复用。
 - **`--pmx` 真实骨骼身高自适应**：毫秒级读取 `.pmx` 静息骨骼高度，完美适配 148cm 萝莉与 175cm+ 高跟御姐。
 - **工业级三级防穿帮护盾**：个人空间三胶囊径向推远斥力 + 近裁面视锥下沿 Softplus 地板气垫 + 离线段内双向预判弹簧阻尼。
@@ -30,4 +31,9 @@ bin/cadence-cam retarget motion.vmd camera.vmd -o fixed_9x16.vmd --pmx role.pmx 
 # 4. 导演搭积木（自动语义吸附发力峰值 + 0.3s 线框接触表）
 bin/cadence-cam compose motion.vmd -o bricks.vmd --pmx role.pmx \
   --plan "intro:Establish_Full | mid:Low_Power | outro:Ending_Fairy_CU" --json
+
+# 5. 按 5 大电影氛围策略一键出片 / 同舞 3 套正交氛围镜头包
+bin/cadence-cam compose motion.vmd -o shenhe.vmd --pmx role.pmx --strategy cinema_shenhe --edition 0 --json
+bin/cadence-cam compose motion.vmd --pack-out-dir out_pack --pmx role.pmx --aspect 9:16 --json
+bin/cadence-cam strategies --json
 ```

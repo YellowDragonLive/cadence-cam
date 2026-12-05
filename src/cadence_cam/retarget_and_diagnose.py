@@ -60,17 +60,35 @@ def cam_array_to_keyframes(
     sample_step: int = 3,
     interp_by_frame: dict[int, bytes] | None = None,
 ) -> list[VmdCameraFrame]:
-    """将逐帧 `Nx8` 相机轨抽稀为关键帧并严格保留硬切双帧（`cut-1` 与 `cut`）。"""
+    """将逐帧 `Nx8` 相机轨抽稀为关键帧并严格保留硬切双帧（`cut-1` 与 `cut`），杜绝尾帧/非硬切 Δ1f 伪硬切。"""
     n = len(cam_s30)
+    hard_set = {int(c) for c in hard_cuts if 0 < int(c) < n}
+    step = max(2, int(sample_step))
     keep: set[int] = {0, n - 1}
-    for i in range(0, n, max(1, int(sample_step))):
+    for i in range(0, n, step):
         keep.add(i)
-    for c in hard_cuts:
-        if 0 < c < n:
-            keep.add(c - 1)
-            keep.add(c)
+    # 对高角速度过渡区自适应加密为 step=2（严守 Δf>=2 防伪硬切，同时消除 3 帧欧拉插值寄生滚转）
+    if n >= 4 and step > 2:
+        drot = np.linalg.norm(np.diff(cam_s30[:, 4:7], axis=0), axis=-1)
+        for i in range(2, n - 2, 2):
+            if float(np.max(drot[max(0, i - 2) : min(n - 1, i + 2)])) > 0.14:
+                keep.add(i)
+    for c in hard_set:
+        keep.add(c - 1)
+        keep.add(c)
+    # 非硬切相邻关键帧间隔防撞（特别修复 n % 3 == 2 时 n-2 与 n-1 触发 Δ1f 伪硬切）
+    if n >= 3 and (n - 1) not in hard_set and (n - 2) in keep and (n - 2) not in hard_set:
+        keep.discard(n - 2)
+    sorted_keep = sorted(keep)
+    clean_keep: list[int] = []
+    for idx in sorted_keep:
+        if clean_keep and (idx - clean_keep[-1] <= 1) and (idx not in hard_set):
+            if idx == n - 1 and clean_keep[-1] not in hard_set and len(clean_keep) > 1:
+                clean_keep[-1] = idx
+            continue
+        clean_keep.append(idx)
     out: list[VmdCameraFrame] = []
-    for idx in sorted(keep):
+    for idx in clean_keep:
         row = cam_s30[idx]
         ip = (interp_by_frame or {}).get(idx, CAM_INTERP_EASE)
         if idx in hard_cuts:
