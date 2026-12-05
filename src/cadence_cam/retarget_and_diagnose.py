@@ -94,13 +94,18 @@ def cam_array_to_keyframes(
     for c in hard_set:
         keep.add(c - 1)
         keep.add(c)
-    if n >= 3 and (n - 1) not in hard_set and (n - 2) in keep and (n - 2) not in hard_set:
+    cut_prev_set = {c - 1 for c in hard_set if c - 1 >= 0}
+    protected = hard_set | cut_prev_set
+    for c in sorted(hard_set):
+        if (c - 2) >= 0 and (c - 2) not in protected:
+            keep.discard(c - 2)
+    if n >= 3 and (n - 1) not in protected and (n - 2) in keep and (n - 2) not in protected:
         keep.discard(n - 2)
     sorted_keep = sorted(keep)
     clean_keep: list[int] = []
     for idx in sorted_keep:
-        if clean_keep and (idx - clean_keep[-1] <= 1) and (idx not in hard_set):
-            if idx == n - 1 and clean_keep[-1] not in hard_set and len(clean_keep) > 1:
+        if clean_keep and (idx - clean_keep[-1] <= 1) and (idx not in protected):
+            if idx == n - 1 and clean_keep[-1] not in protected and len(clean_keep) > 1:
                 clean_keep[-1] = idx
             continue
         clean_keep.append(idx)

@@ -257,3 +257,42 @@ def test_batch_retarget_corpus_idempotent_already_portrait_and_clean(tmp_path: P
     assert not gen_out.exists()
     assert cam_need.is_file() and cam_good.is_file()
     assert json.loads(manifest.read_text(encoding="utf-8"))["records"] == []
+
+    # 安全守卫：out_vmd 与源 camera_vmd 同路径必须拦截，绝不覆写或误删源文件
+    orig_bytes = cam_need.read_bytes()
+    r_same = batch_retarget_corpus(
+        [{"motion_vmd": str(mot_p), "camera_vmd": str(cam_need), "out_vmd": str(cam_need)}],
+        aspect="9:16",
+        overwrite=True,
+    )
+    assert r_same["counts"]["failed"] == 1
+    assert r_same["records"][0]["status"] == "failed"
+    assert cam_need.read_bytes() == orig_bytes
+
+
+def test_cam_array_to_keyframes_preserves_cut_prev_on_even_and_edge_hard_cuts() -> None:
+    """回归审校阻断级缺陷：偶数硬切/任意步长/尾帧硬切必须严格保留 (c-1, c) 双帧。"""
+    from cadence_cam.retarget_and_diagnose import cam_array_to_keyframes
+
+    n = 16
+    arr = np.zeros((n, 8), dtype=np.float64)
+    arr[:, 0] = -30.0
+    arr[:, 2] = 12.0
+    arr[:, 7] = 30.0
+
+    # 1) sample_step=2 且硬切在偶数帧 c=6：必须同时保留 5 与 6（且 c-2=4 被剔除不触发伪硬切）
+    kfs_even = cam_array_to_keyframes(arr, 0, hard_cuts=[6], sample_step=2)
+    frames_even = [k.frame for k in kfs_even]
+    assert 5 in frames_even and 6 in frames_even
+    assert 4 not in frames_even
+
+    # 2) sample_step=3 且硬切在 c=5：必须同时保留 4 与 5
+    kfs_s3 = cam_array_to_keyframes(arr, 0, hard_cuts=[5], sample_step=3)
+    frames_s3 = [k.frame for k in kfs_s3]
+    assert 4 in frames_s3 and 5 in frames_s3
+    assert 3 not in frames_s3
+
+    # 3) 尾帧硬切 c=n-1：必须同时保留 n-2 与 n-1
+    kfs_tail = cam_array_to_keyframes(arr, 0, hard_cuts=[n - 1], sample_step=2)
+    frames_tail = [k.frame for k in kfs_tail]
+    assert (n - 2) in frames_tail and (n - 1) in frames_tail

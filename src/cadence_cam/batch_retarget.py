@@ -88,6 +88,17 @@ def batch_retarget_corpus(
             })
             continue
 
+        if out_p.resolve() == cam_p.resolve():
+            counts["failed"] += 1
+            records.append({
+                "motion_vmd": str(mot_raw),
+                "camera_vmd": str(cam_raw),
+                "out_vmd": "",
+                "status": "failed",
+                "error": "输出路径不得与源相机 VMD 相同，已拦截以防覆写或误删源文件",
+            })
+            continue
+
         if out_p.is_file() and not overwrite:
             counts["skipped"] += 1
             records.append({
@@ -127,38 +138,43 @@ def batch_retarget_corpus(
                 })
                 continue
 
-            rt = retarget_camera(
-                mot_raw,
-                cam_raw,
-                out_p,
-                pmx_path=pmx_raw,
-                aspect=aspect,
-                target_mode=target_mode,
-            )
-            am = rt["after_metrics"]
-            if am["core_lost_pct"] > bm["core_lost_pct"] + 0.5:
-                if Path(rt["out_vmd"]).is_file():
-                    Path(rt["out_vmd"]).unlink()
-                counts["skipped"] += 1
+            tmp_out = out_p.with_name(f".{out_p.stem}.retarget_tmp.vmd")
+            try:
+                rt = retarget_camera(
+                    mot_raw,
+                    cam_raw,
+                    tmp_out,
+                    pmx_path=pmx_raw,
+                    aspect=aspect,
+                    target_mode=target_mode,
+                )
+                am = rt["after_metrics"]
+                if am["core_lost_pct"] > bm["core_lost_pct"] + 0.5:
+                    counts["skipped"] += 1
+                    records.append({
+                        "motion_vmd": diag["motion_vmd"],
+                        "camera_vmd": diag["camera_vmd"],
+                        "out_vmd": "",
+                        "status": "skipped_no_gain",
+                        "before_metrics": bm,
+                        "after_metrics": am,
+                    })
+                    continue
+
+                out_p.parent.mkdir(parents=True, exist_ok=True)
+                tmp_out.replace(out_p)
+                counts["converted"] += 1
                 records.append({
                     "motion_vmd": diag["motion_vmd"],
                     "camera_vmd": diag["camera_vmd"],
-                    "out_vmd": "",
-                    "status": "skipped_no_gain",
+                    "out_vmd": str(out_p.resolve()),
+                    "status": "converted",
                     "before_metrics": bm,
                     "after_metrics": am,
                 })
-                continue
-
-            counts["converted"] += 1
-            records.append({
-                "motion_vmd": diag["motion_vmd"],
-                "camera_vmd": diag["camera_vmd"],
-                "out_vmd": rt["out_vmd"],
-                "status": "converted",
-                "before_metrics": bm,
-                "after_metrics": am,
-            })
+            finally:
+                if tmp_out.is_file():
+                    tmp_out.unlink()
         except Exception as exc:  # noqa: BLE001
             counts["failed"] += 1
             records.append({
