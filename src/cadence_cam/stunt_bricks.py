@@ -198,6 +198,8 @@ def synthesize_stunt_brick(
             yaw_pref = side_sign * 7.0 * mirror
         else:
             yaw_pref = float(spec.yaw_deg) * mirror
+        if aspect >= 1.2:
+            tgt_raw[:, 1] -= 0.06 * span_h
 
         tgt_smooth = _smooth_target_deadzone(tgt_raw, sc, tight=True)
         dist_base = _toric_dist(span_h, span_w, fov_arr, float(spec.fill_ratio), aspect, target_mode)
@@ -220,6 +222,8 @@ def synthesize_stunt_brick(
 
         tgt_raw = 0.58 * chest + 0.42 * hip
         tgt_raw[:, 1] = 0.50 * (top_y + bot_y)
+        if aspect >= 1.2:
+            tgt_raw[:, 1] -= 0.06 * span_h
         tgt_smooth = _smooth_target_deadzone(tgt_raw, sc, tight=False)
 
         dist_base = _toric_dist(span_h, span_w, fov_arr, float(spec.fill_ratio), aspect, target_mode)
@@ -264,6 +268,8 @@ def synthesize_stunt_brick(
         tgt_end = face.copy()
         tgt_end[:, 1] = 0.52 * (cu_top + cu_bot) + 0.10 * sc
         tgt_raw = tgt_start * (1.0 - ease[:, None]) + tgt_end * ease[:, None]
+        if aspect >= 1.2:
+            tgt_raw[:, 1] -= 0.06 * span_h
         tgt_smooth = _smooth_target_deadzone(tgt_raw, sc, tight=True)
 
         if target_mode == "ai_ref":

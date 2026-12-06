@@ -2,7 +2,7 @@
 
 核心契约：
   1. 相机关键帧严格按帧号升序去重（同帧后者覆盖前者），修复 2010s MMD 乱序保存问题；
-  2. 写出标准 6 段式 VMD 0002（model_name 强制为 Shift-JIS `カメラ・照明`），写出后强校验 EOF 字节守恒；
+  2. 写出标准 6 段式 VMD 0002（默认 Shift-JIS `カメラ・照明`，`rig_baked=True` 时写 `カメラ・照明@PMX`），写出后强校验 EOF 字节守恒；
   3. 24 字节相机 Bezier 曲线 `[x1, x2, y1, y2]` 精确求值，且 Δf <= 1 硬切严格保留不插值。
 """
 from __future__ import annotations
@@ -16,6 +16,7 @@ import numpy as np
 
 VMD_HEADER_0002 = b"Vocaloid Motion Data 0002\x00".ljust(30, b"\x00")
 VMD_CAM_MODEL_NAME = "カメラ・照明".encode("shift_jis").ljust(20, b"\x00")
+VMD_CAM_MODEL_NAME_PMX_BAKED = "カメラ・照明@PMX".encode("shift_jis").ljust(20, b"\x00")
 
 CAM_INTERP_LINEAR = bytes([20, 107, 20, 107] * 6)
 CAM_INTERP_EASE = bytes([45, 82, 20, 107] * 6)
@@ -164,14 +165,32 @@ def verify_vmd_6section_eof_bytes(payload: bytes) -> tuple[bool, dict[str, int]]
     }
 
 
-def write_camera_vmd(cameras: Sequence[VmdCameraFrame], out_path: Path | str) -> dict[str, Any]:
+def is_camera_vmd_rig_baked(source: Path | str | bytes) -> bool:
+    """判定相机 VMD 20B model_name Header 是否携带 `@PMX` 自描述身高烘焙签名。"""
+    if isinstance(source, (bytes, bytearray, memoryview)):
+        head = bytes(source[:50])
+    else:
+        with Path(source).open("rb") as fh:
+            head = fh.read(50)
+    if len(head) < 50 or not head[:30].startswith(b"Vocaloid Motion Data"):
+        return False
+    return "@PMX" in _decode_sjis(head[30:50])
+
+
+def write_camera_vmd(
+    cameras: Sequence[VmdCameraFrame],
+    out_path: Path | str,
+    *,
+    rig_baked: bool = False,
+) -> dict[str, Any]:
     """按帧号升序写出标准 6 段 VMD 0002 相机文件并强制执行 EOF 守恒核验。"""
     by_frame: dict[int, VmdCameraFrame] = {}
     for kf in cameras:
         by_frame[max(0, int(kf.frame))] = kf
     ordered = [by_frame[k] for k in sorted(by_frame.keys())]
 
-    chunks = [VMD_HEADER_0002, VMD_CAM_MODEL_NAME, struct.pack("<III", 0, 0, len(ordered))]
+    model_name = VMD_CAM_MODEL_NAME_PMX_BAKED if rig_baked else VMD_CAM_MODEL_NAME
+    chunks = [VMD_HEADER_0002, model_name, struct.pack("<III", 0, 0, len(ordered))]
     for kf in ordered:
         interp = kf.interp24 if len(kf.interp24) == 24 else CAM_INTERP_LINEAR
         fov_i = max(8, min(120, int(round(kf.fov))))
@@ -200,7 +219,7 @@ def write_camera_vmd(cameras: Sequence[VmdCameraFrame], out_path: Path | str) ->
     dst = Path(out_path)
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.write_bytes(payload)
-    return {"path": str(dst.resolve()), "eof_ok": True, **stats}
+    return {"path": str(dst.resolve()), "eof_ok": True, "rig_baked": bool(rig_baked), **stats}
 
 
 def evaluate_vmd_bezier(x1_b: int, x2_b: int, y1_b: int, y2_b: int, t: float) -> float:

@@ -575,8 +575,9 @@ def compose_camera(
     shielded = _apply_camera_outro_mode(shielded, outro_mode, hard_cuts=hard_cuts)
     beats_actually_snapped = any(bool(seg.get("beat_snapped")) for seg in allocated)
 
+    rig_baked = rig.source != "standard_tda"
     kfs = _cam_array_to_keyframes(shielded, sf, hard_cuts=hard_cuts, sample_step=3, interp_by_frame=interp_map)
-    write_info = write_camera_vmd(kfs, out_vmd)
+    write_info = write_camera_vmd(kfs, out_vmd, rig_baked=rig_baked)
 
     plan_json_path = Path(out_vmd).with_suffix(".shotplan.json")
     plan_payload = {

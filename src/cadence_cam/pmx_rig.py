@@ -41,6 +41,7 @@ class RigMetrics:
         d = asdict(self)
         d["total_height"] = round(self.total_height, 3)
         d["height_scale"] = round(self.height_scale, 4)
+        d["rig_baked"] = self.source != "standard_tda"
         return d
 
 

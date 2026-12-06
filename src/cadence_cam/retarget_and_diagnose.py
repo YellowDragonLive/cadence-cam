@@ -520,8 +520,9 @@ def retarget_camera(
             rebuilt[s0:s1, 5] = np.unwrap(rebuilt[s0:s1, 5])
             rebuilt[s0:s1, 6] = np.unwrap(rebuilt[s0:s1, 6])
 
+    rig_baked = rig.source != "standard_tda"
     kfs = cam_array_to_keyframes(rebuilt, sf, hard_cuts=eff_cuts, sample_step=2)
-    write_info = write_camera_vmd(kfs, out_vmd)
+    write_info = write_camera_vmd(kfs, out_vmd, rig_baked=rig_baked)
     after_s30, after_cuts = sample_camera_30fps(kfs, sf, ef)
     after_metrics, _ = _evaluate_camera_metrics(skel, after_s30, after_cuts, asp, orig_cam_s30=cam_s30)
 
@@ -534,6 +535,7 @@ def retarget_camera(
         "aspect": str(aspect),
         "target_mode": target_mode,
         "window": {"start_frame": sf, "end_frame": ef, "total_frames": n},
+        "rig": rig.to_dict(),
         "shield_stats": {"capsule_push_frames": 0, "floor_clamp_frames": floor_clamps},
         "before_metrics": before_metrics,
         "after_metrics": after_metrics,

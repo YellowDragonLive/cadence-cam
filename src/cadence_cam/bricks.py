@@ -446,9 +446,14 @@ def synthesize_brick_segment(
     u_smooth = u * u * u * (10.0 + u * (-15.0 + 6.0 * u))
 
     tgt_raw, span_h, span_w = _focus_bounds_three(skel, spec.focus, s0, s1)
-    # 抖音竖屏 9:16 UI 避让偏置：把人物整体上抬一点点避开底部 28% 文案区
+    # 抖音竖屏 9:16 UI 避让偏置：把人物整体上抬一点点避开底部 28% 文案区；16:9 横屏上紧下松收紧头顶留白
     if target_mode == "social" and aspect < 0.8 and spec.focus in ("full_body", "cowboy", "footwork"):
         tgt_raw[:, 1] -= 0.08 * span_h
+    elif aspect >= 1.2:
+        if spec.focus in ("cowboy", "waist_up", "thigh_hip", "hands_face", "face_cu"):
+            tgt_raw[:, 1] -= 0.06 * span_h
+        elif spec.focus == "full_body":
+            tgt_raw[:, 1] -= 0.03 * span_h
     elif target_mode == "ai_ref" and spec.focus == "full_body":
         tgt_raw[:, 1] -= 0.02 * span_h
 
@@ -488,7 +493,12 @@ def synthesize_brick_segment(
 
     mirror = -1.0 if azimuth_mirror < 0 else 1.0
     base_yaw_deg = float(spec.yaw_deg) * mirror
-    pitch_deg = float(spec.pitch_deg if pitch_override_deg is None else pitch_override_deg)
+    if pitch_override_deg is not None:
+        pitch_deg = float(pitch_override_deg)
+    elif aspect >= 1.2 and spec.brick_id == "Stage_Interaction_POV":
+        pitch_deg = -2.0
+    else:
+        pitch_deg = float(spec.pitch_deg)
     if spec.focus in ("face_cu", "hands_face", "waist_up") and abs(base_yaw_deg) < 45.0:
         yaw_deg = _solve_unoccluded_face_yaw_deg(skel, s0, s1, base_yaw_deg + float(yaw_offset_deg))
     else:
@@ -524,9 +534,12 @@ def synthesize_brick_segment(
         fov_arr = np.clip(fov_base + 10.0 * u_smooth - 4.0, 22.0, 46.0)
         dist_arr = dist_base * (np.tan(np.radians(fov_base * 0.5)) / np.tan(np.radians(fov_arr * 0.5)))
     elif move == "pov_interact":
-        # 第一人称男友/前排互动视角：角色前冲时微退，保持眼神锁定
+        # 第一人称男友/前排互动视角：角色前冲时微退，保持眼神锁定；横屏防怼胸截腰适当拉远
         app = skel["kinetics"]["approach_vel"][s0:s1]
-        dist_arr = dist_base * (0.88 + 0.16 * app - 0.08 * u_smooth)
+        if aspect >= 1.2:
+            dist_arr = dist_base * (1.02 + 0.14 * app - 0.06 * u_smooth)
+        else:
+            dist_arr = dist_base * (0.88 + 0.16 * app - 0.08 * u_smooth)
         if target_mode == "social":
             pitch_arr += np.radians(1.2) * np.sin(2.0 * math.pi * 0.25 * (np.arange(length) / 30.0))
     elif move == "bullet_orbit":
