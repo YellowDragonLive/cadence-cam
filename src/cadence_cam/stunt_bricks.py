@@ -24,6 +24,8 @@ STUNT_RIG_MOVES: frozenset[str] = frozenset({
     "spine_dutch",
     "whip_snap_cu",
     "extreme_wide_hold",
+    "scroll_thirds",
+    "sleeve_follow",
 })
 
 
@@ -289,6 +291,95 @@ def synthesize_stunt_brick(
         # 锚定尾段角色朝向，确保急刹落地瞬间严格正对角色眉眼
         end_char_yaw = float(char_yaw[-1]) if length else 0.0
         yaw_arr = end_char_yaw + np.radians(start_yaw_deg * (1.0 - ease) + end_yaw_deg * ease + float(yaw_offset_deg))
+        roll_arr = np.zeros(length, dtype=np.float64)
+        cam_pos = _spherical_cam_pos(tgt_smooth, dist_arr, pitch_arr, yaw_arr)
+        return three_pose_to_vmd_cam(cam_pos, tgt_smooth, fov_deg=fov_arr, roll_rad=roll_arr)
+
+    if move == "scroll_thirds":
+        # 5. 画卷三分留白慢摇（按头部/躯干朝向在屏幕视线前方施加黄金分割偏心留白 + 超慢反向视差）
+        fov_base = 28.0 if target_mode == "ai_ref" else float(spec.fov_deg)
+        fov_arr = np.full(length, fov_base, dtype=np.float64)
+        top_y = np.maximum(head_top[:, 1] + 1.0 * sc, np.maximum(l_hand[:, 1], r_hand[:, 1]) + 0.8 * sc)
+        bot_y = np.minimum(0.0, np.minimum(l_foot[:, 1], r_foot[:, 1])) - 0.6 * sc
+        span_h = np.maximum(top_y - bot_y, 14.0 * sc)
+        span_w = np.maximum(
+            8.2 * sc,
+            np.maximum(np.abs(l_hand[:, 0] - r_hand[:, 0]), np.abs(l_foot[:, 0] - r_foot[:, 0])) + 3.0 * sc,
+        )
+
+        tgt_raw = 0.45 * hip + 0.35 * chest + 0.20 * feet_mid
+        tgt_raw[:, 1] = 0.50 * (top_y + bot_y)
+        if aspect >= 1.2:
+            tgt_raw[:, 1] -= 0.03 * span_h
+        elif target_mode == "social" and aspect < 0.8:
+            tgt_raw[:, 1] -= 0.06 * span_h
+        tgt_center = _smooth_target_deadzone(tgt_raw, sc, tight=False)
+
+        strength = float(spec.move_strength) * (0.65 if target_mode == "ai_ref" else 1.0)
+        yaw_deg = float(spec.yaw_deg) * mirror + float(yaw_offset_deg)
+        yaw_arr = char_yaw_mean + np.radians(yaw_deg) - np.radians(18.0 * strength * mirror) * (2.0 * u_smooth - 1.0)
+        pitch_val = float(spec.pitch_deg if pitch_override_deg is None else pitch_override_deg)
+        pitch_arr = np.full(length, math.radians(pitch_val), dtype=np.float64)
+
+        # 相机水平右方向 cam_right = cross(fwd_xz, world_up) = (-cos(yaw), 0, -sin(yaw))
+        cam_right = np.stack([-np.cos(yaw_arr), np.zeros(length, dtype=np.float64), -np.sin(yaw_arr)], axis=-1)
+        fwd_src = skel.get("head_forward")
+        if fwd_src is None:
+            fwd_src = skel.get("body_forward")
+        if fwd_src is not None:
+            hf3 = _to_three(fwd_src[s0:s1])
+            hf_xz = np.stack([hf3[:, 0], np.zeros(length, dtype=np.float64), hf3[:, 2]], axis=-1)
+            hf_norm = np.maximum(np.linalg.norm(hf_xz, axis=-1, keepdims=True), 1e-5)
+            hf_xz = hf_xz / hf_norm
+            med_proj = float(np.median(np.einsum("ij,ij->i", hf_xz, cam_right)))
+            lead_sign = (1.0 if med_proj >= 0.0 else -1.0) if abs(med_proj) >= 0.08 else mirror
+        else:
+            lead_sign = mirror
+
+        env = _cosine_taper_envelope(length, ramp_max=15)
+        offset_frac = 0.16 if (aspect >= 1.2 and target_mode != "ai_ref") else 0.05
+        tgt_smooth = tgt_center + (lead_sign * offset_frac * span_w * env)[:, None] * cam_right
+
+        dist_base = _toric_dist(span_h, span_w, fov_arr, float(spec.fill_ratio), aspect, target_mode)
+        dist_arr = dist_base * (1.02 - 0.04 * u_smooth)
+        roll_arr = np.zeros(length, dtype=np.float64)
+        cam_pos = _spherical_cam_pos(tgt_smooth, dist_arr, pitch_arr, yaw_arr)
+        return three_pose_to_vmd_cam(cam_pos, tgt_smooth, fov_deg=fov_arr, roll_rad=roll_arr)
+
+    if move == "sleeve_follow":
+        # 6. 兰花指追袖特写（平滑锁定高活跃度主表现手，余弦包络牵引注视点并温和微推防穿胸）
+        fov_base = 28.0 if target_mode == "ai_ref" else float(spec.fov_deg)
+        fov_arr = np.full(length, fov_base, dtype=np.float64)
+        top_y = np.maximum(head_top[:, 1] + 0.8 * sc, np.maximum(l_hand[:, 1], r_hand[:, 1]) + 0.5 * sc)
+        bot_y = hip[:, 1] - 0.5 * sc
+        span_h = np.maximum(top_y - bot_y, 7.0 * sc)
+        span_w = np.maximum(6.8 * sc, np.abs(l_hand[:, 0] - r_hand[:, 0]) + 2.2 * sc)
+
+        lv = np.linalg.norm(np.diff(l_hand, axis=0, prepend=l_hand[:1]), axis=-1)
+        rv = np.linalg.norm(np.diff(r_hand, axis=0, prepend=r_hand[:1]), axis=-1)
+        l_score = lv * 3.0 + np.maximum(0.0, l_hand[:, 1] - hip[:, 1]) * 0.25
+        r_score = rv * 3.0 + np.maximum(0.0, r_hand[:, 1] - hip[:, 1]) * 0.25
+        w_raw = 1.0 / (1.0 + np.exp(-np.clip(2.5 * (r_score - l_score), -12.0, 12.0)))
+        w_right = w_raw.copy()
+        for i in range(1, length):
+            w_right[i] = w_right[i - 1] + 0.10 * (w_raw[i] - w_right[i - 1])
+        active_hand = (1.0 - w_right[:, None]) * l_hand + w_right[:, None] * r_hand
+
+        env = _cosine_taper_envelope(length, ramp_max=15)
+        base_tgt = 0.55 * chest + 0.45 * face
+        follow_tgt = 0.58 * face + 0.42 * active_hand
+        tgt_raw = base_tgt * (1.0 - env[:, None]) + follow_tgt * env[:, None]
+        if aspect >= 1.2:
+            tgt_raw[:, 1] -= 0.05 * span_h
+        tgt_smooth = _smooth_target_deadzone(tgt_raw, sc, tight=True)
+
+        dist_base = _toric_dist(span_h, span_w, fov_arr, float(spec.fill_ratio), aspect, target_mode)
+        dist_arr = np.maximum(dist_base * (1.05 - 0.10 * u_smooth), 12.0 * sc)
+        pitch_val = float(spec.pitch_deg if pitch_override_deg is None else pitch_override_deg)
+        pitch_arr = np.full(length, math.radians(pitch_val), dtype=np.float64)
+        strength = float(spec.move_strength) * (0.65 if target_mode == "ai_ref" else 1.0)
+        yaw_deg = float(spec.yaw_deg) * mirror + float(yaw_offset_deg)
+        yaw_arr = char_yaw_mean + np.radians(yaw_deg) + np.radians(12.0 * strength * mirror) * (u_smooth - 0.5)
         roll_arr = np.zeros(length, dtype=np.float64)
         cam_pos = _spherical_cam_pos(tgt_smooth, dist_arr, pitch_arr, yaw_arr)
         return three_pose_to_vmd_cam(cam_pos, tgt_smooth, fov_deg=fov_arr, roll_rad=roll_arr)

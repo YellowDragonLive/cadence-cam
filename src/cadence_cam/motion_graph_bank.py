@@ -47,7 +47,25 @@ BUILTIN_MASTER_BEZIERS: dict[str, bytes] = {
     "Bullet_Time_Orbit": CAM_INTERP_SNAP_IN,
     "Keep_Legacy_Slice": CAM_INTERP_LINEAR,
     "Silhouette_Rim_Profile": CAM_INTERP_SOFT_OUT,
+    "Scroll_Thirds_Lead": CAM_INTERP_SOFT_OUT,
+    "Sleeve_Finger_Follow": CAM_INTERP_SOFT_OUT,
 }
+
+_GUOFENG_KEYWORDS: tuple[str, ...] = (
+    "古风", "国风", "兰若", "锦鲤", "扇", "伞", "相思", "红昭",
+    "寄明月", "千灯", "广寒", "琵琶", "筝", "琴", "长安", "江南",
+    "桃花", "青蛇", "丽人行", "霜降", "风月", "行云令", "醉伶", "倾杯",
+    "春庭", "牵丝", "四合庄", "明月天涯", "千里邀月", "浪人琵琶", "遗世蒹葭",
+    "霍元甲", "横竖撇点折",
+)
+
+
+def _infer_folder_genre(folder: Path) -> str:
+    """根据目录路径/文件名中的古风特征词推断语料风格桶（`guofeng` 或 `pop`）。"""
+    text = str(folder)
+    if any(kw in text for kw in _GUOFENG_KEYWORDS):
+        return "guofeng"
+    return "pop"
 
 
 def _classify_human_shot(mean_dist: float, mean_pitch_deg: float, mean_ty: float, fov: float) -> str:
@@ -65,19 +83,18 @@ def _classify_human_shot(mean_dist: float, mean_pitch_deg: float, mean_ty: float
     return "Establish_Full"
 
 
-def _discover_motion_camera_pairs(corpus_dir: Path, max_dances: int = 200) -> list[tuple[Path, Path]]:
-    """在只读动作库目录中配对 `(motion.vmd, camera.vmd)`，不依赖特定数据库。"""
-    pairs: list[tuple[Path, Path]] = []
-    if not corpus_dir.is_dir():
-        return pairs
+def _discover_motion_camera_pairs(corpus_dir: Path, max_dances: int = 260) -> list[tuple[Path, Path]]:
+    """在只读动作库目录中分层均衡配对 `(motion.vmd, camera.vmd)`，优先 100% 纳入古风再均匀采样 pop。"""
+    if not corpus_dir.is_dir() or max_dances <= 0:
+        return []
     # 按目录分组扫描 .vmd
     by_dir: dict[Path, list[Path]] = {}
     for p in corpus_dir.rglob("*.vmd"):
         by_dir.setdefault(p.parent, []).append(p)
 
+    guofeng_pairs: list[tuple[Path, Path]] = []
+    pop_pairs: list[tuple[Path, Path]] = []
     for folder in sorted(by_dir.keys()):
-        if len(pairs) >= max_dances:
-            break
         vmds = sorted(by_dir[folder], key=lambda x: x.stat().st_size, reverse=True)
         if len(vmds) < 2:
             continue
@@ -90,16 +107,37 @@ def _discover_motion_camera_pairs(corpus_dir: Path, max_dances: int = 200) -> li
             elif mot_cand is None and not any(k in low for k in ("face", "lip", "mouth", "表情", "口", "cam", "カメラ")):
                 mot_cand = v
         if cam_cand and mot_cand:
-            pairs.append((mot_cand, cam_cand))
-    return pairs
+            g = _infer_folder_genre(folder)
+            if g != "guofeng" and (
+                _infer_folder_genre(mot_cand) == "guofeng" or _infer_folder_genre(cam_cand) == "guofeng"
+            ):
+                g = "guofeng"
+            if g == "guofeng":
+                guofeng_pairs.append((mot_cand, cam_cand))
+            else:
+                pop_pairs.append((mot_cand, cam_cand))
+
+    selected: list[tuple[Path, Path]] = list(guofeng_pairs[:max_dances])
+    rem = max_dances - len(selected)
+    if rem > 0 and pop_pairs:
+        if len(pop_pairs) <= rem:
+            selected.extend(pop_pairs)
+        else:
+            pick_idxs = np.linspace(0, len(pop_pairs) - 1, rem, dtype=int)
+            seen: set[int] = set()
+            for idx in pick_idxs.tolist():
+                if idx not in seen:
+                    seen.add(idx)
+                    selected.append(pop_pairs[idx])
+    return selected
 
 
 def learn_human_camera_corpus(
     corpus_dir: Path | str,
     out_npz: Path | str,
     *,
-    max_dances: int = 120,
-    max_clips: int = 1200,
+    max_dances: int = 260,
+    max_clips: int = 2400,
 ) -> dict[str, Any]:
     """扫描真实 2010s 人类手 K 镜头语料库，提炼 Toric 相对距离曲线与 24B Bezier 原型并落盘 `.npz`。"""
     root = Path(corpus_dir).expanduser().resolve()
@@ -108,6 +146,7 @@ def learn_human_camera_corpus(
     pairs = _discover_motion_camera_pairs(root, max_dances=max_dances)
 
     clip_labels: list[str] = []
+    clip_genres: list[str] = []
     clip_kinetics: list[list[float]] = []  # [leg_power, hand_detail, spin_air, dur_sec]
     clip_dist_curves: list[list[float]] = []  # 16 点归一化距离曲线
     clip_beziers: list[list[int]] = []  # 24 字节 Bezier 手柄
@@ -116,6 +155,11 @@ def learn_human_camera_corpus(
     for mot_p, cam_p in pairs:
         if len(clip_labels) >= max_clips:
             break
+        pair_genre = _infer_folder_genre(mot_p.parent)
+        if pair_genre != "guofeng" and (
+            _infer_folder_genre(mot_p) == "guofeng" or _infer_folder_genre(cam_p) == "guofeng"
+        ):
+            pair_genre = "guofeng"
         try:
             cams = read_vmd_cameras(cam_p)
             if len(cams) < 8:
@@ -175,6 +219,7 @@ def learn_human_camera_corpus(
                     round(span / 30.0, 3),
                 ]
                 clip_labels.append(label)
+                clip_genres.append(pair_genre)
                 clip_kinetics.append(k_vec)
                 clip_dist_curves.append([round(float(x), 4) for x in d_norm])
                 clip_beziers.append(bez)
@@ -188,6 +233,7 @@ def learn_human_camera_corpus(
     np.savez_compressed(
         dst,
         labels=np.array(clip_labels, dtype="U32"),
+        genres=np.array(clip_genres, dtype="U16"),
         kinetics=np.array(clip_kinetics, dtype=np.float32) if clip_kinetics else np.zeros((0, 4), dtype=np.float32),
         dist_curves=np.array(clip_dist_curves, dtype=np.float32) if clip_dist_curves else np.zeros((0, 16), dtype=np.float32),
         beziers=np.array(clip_beziers, dtype=np.uint8) if clip_beziers else np.zeros((0, 24), dtype=np.uint8),
@@ -196,6 +242,9 @@ def learn_human_camera_corpus(
     label_hist: dict[str, int] = {}
     for lb in clip_labels:
         label_hist[lb] = label_hist.get(lb, 0) + 1
+    genre_hist: dict[str, int] = {}
+    for gn in clip_genres:
+        genre_hist[gn] = genre_hist.get(gn, 0) + 1
 
     return {
         "ok": True,
@@ -207,6 +256,7 @@ def learn_human_camera_corpus(
         "clips_saved": len(clip_labels),
         "bank_size_kb": round(dst.stat().st_size / 1024.0, 2),
         "label_distribution": label_hist,
+        "genre_distribution": genre_hist,
     }
 
 
@@ -228,6 +278,8 @@ def retrieve_master_style(
     dur_sec: float,
     kinetic_vec: tuple[float, float, float],
     bank: dict[str, np.ndarray] | None,
+    *,
+    genre: str = "kpop",
 ) -> dict[str, Any]:
     """k-NN 检索最匹配当前积木与舞段动力学的真实人类手 K Bezier 曲线与距离韵律。"""
     fallback_bez = BUILTIN_MASTER_BEZIERS.get(brick_id, CAM_INTERP_EASE)
@@ -238,9 +290,24 @@ def retrieve_master_style(
     kinetics = bank["kinetics"]
     dist_curves = bank["dist_curves"]
     beziers = bank["beziers"]
+    genres_arr = bank.get("genres")
+    has_genres = genres_arr is not None and len(genres_arr) == len(labels)
+    g_req = str(genre or "kpop").strip().lower()
 
-    mask = labels == brick_id
-    idxs = np.where(mask)[0]
+    idxs = np.array([], dtype=np.int64)
+    matched_genre = "any"
+    if has_genres and g_req == "guofeng":
+        gf_mask = genres_arr == "guofeng"
+        idxs = np.where(gf_mask & (labels == brick_id))[0]
+        if len(idxs) > 0:
+            matched_genre = "guofeng"
+        else:
+            idxs = np.where(gf_mask)[0]
+            if len(idxs) > 0:
+                matched_genre = "guofeng"
+
+    if len(idxs) == 0:
+        idxs = np.where(labels == brick_id)[0]
     if len(idxs) == 0:
         idxs = np.arange(len(labels))
 
@@ -254,6 +321,7 @@ def retrieve_master_style(
     return {
         "source": "human_camera_bank",
         "matched_index": best_idx,
+        "matched_genre": str(genres_arr[best_idx]) if has_genres else matched_genre,
         "match_distance": round(float(dists[best_local]), 4),
         "interp24": bytes(beziers[best_idx].tolist()),
         "dist_ratio_curve": dist_curves[best_idx].astype(np.float64),

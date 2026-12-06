@@ -110,21 +110,23 @@ CAMERA_STRATEGY_PROFILES: dict[str, CameraStrategyProfile] = {
     "poetic_scroll": CameraStrategyProfile(
         strategy_id="poetic_scroll",
         zh_name="古风画卷慢轨版",
-        vibe_tagline="超慢横移视差 · 78°侧颜轮廓杀 · 背影回眸 · 远景留白收势",
+        vibe_tagline="画卷三分留白 · 兰花指追袖 · 慢轨反移视差 · 78°侧颜轮廓杀 · 远景留白收势",
         cut_style="smooth",
         bricks=(
+            "Scroll_Thirds_Lead",
+            "Sleeve_Finger_Follow",
             "Lyrical_Parallax",
             "Silhouette_Rim_Profile",
             "Back_Turn_Reveal",
             "Pullback_Wide_Outro",
         ),
         edition_variants=(
-            ("Lyrical_Parallax", "Silhouette_Rim_Profile", "Back_Turn_Reveal", "Pullback_Wide_Outro"),
-            ("Establish_Full", "Lyrical_Parallax", "Spine_Dutch_Groove", "Contrast_Extreme_Wide_Outro"),
-            ("Back_Turn_Reveal", "Lyrical_Parallax", "Silhouette_Rim_Profile", "Pullback_Wide_Outro"),
+            ("Scroll_Thirds_Lead", "Sleeve_Finger_Follow", "Lyrical_Parallax", "Silhouette_Rim_Profile", "Back_Turn_Reveal", "Pullback_Wide_Outro"),
+            ("Establish_Full", "Scroll_Thirds_Lead", "Sleeve_Finger_Follow", "Lyrical_Parallax", "Spine_Dutch_Groove", "Pullback_Wide_Outro"),
+            ("Back_Turn_Reveal", "Scroll_Thirds_Lead", "Lyrical_Parallax", "Sleeve_Finger_Follow", "Silhouette_Rim_Profile", "Pullback_Wide_Outro"),
         ),
         recommended_genres=("guofeng", "acg"),
-        description="单镜舒展悠长、严控机位角速度，善用长焦反移视差与侧逆光轮廓呈现国风意境与衣袂飘动。",
+        description="单镜舒展悠长、严控机位角速度，融合画卷三分留白、兰花指追袖特写、长焦反移视差与侧逆光轮廓呈现国风意境与衣袂飘动。",
     ),
     "ensemble_stage": CameraStrategyProfile(
         strategy_id="ensemble_stage",
@@ -209,7 +211,7 @@ def build_strategy_brick_items(
     chosen = list(variants[ed % len(variants)])
 
     dur_sec = total_frames / FPS
-    # 超短片段兜底裁剪，严格保证 1 <= len(chosen) <= total_frames
+    # 短片（<=18s）兜底裁剪，严格保证 1 <= len(chosen) <= total_frames
     if total_frames < 3:
         chosen = [chosen[0]]
     elif total_frames < 45:
@@ -218,6 +220,59 @@ def build_strategy_brick_items(
         chosen = [chosen[0], chosen[len(chosen) // 2], chosen[-1]]
     elif dur_sec < 12.5 and len(chosen) > 4:
         chosen = [chosen[0], chosen[1], chosen[2], chosen[-1]]
+    elif dur_sec <= 18.0 and len(chosen) > 5 and dur_sec < 15.5:
+        chosen = [chosen[0], chosen[1], chosen[2], chosen[3], chosen[-1]]
+    elif dur_sec > 18.0 and len(chosen) >= 2:
+        # 中长片（18s~240s）多乐章呼吸展开：首末镜定场收势，中段按舒适单镜时长轮转填充且相邻严禁重复
+        ideal_sec_map = {
+            "poetic_scroll": 6.2,
+            "ensemble_stage": 6.2,
+            "intimate_fancam": 5.5,
+            "cinema_shenhe": 4.5,
+            "kpop_power_cut": 4.5,
+        }
+        ideal_sec = ideal_sec_map.get(strategy_id, 5.5)
+        target_shots = max(len(chosen), min(40, int(round(dur_sec / ideal_sec))))
+        if target_shots > len(chosen):
+            first_b, last_b = chosen[0], chosen[-1]
+            mid_pool: list[str] = []
+            for b in chosen[1:-1]:
+                if b not in mid_pool:
+                    mid_pool.append(b)
+            for var in variants:
+                for b in var[1:-1]:
+                    if b not in mid_pool:
+                        mid_pool.append(b)
+            for var in variants:
+                for b in var:
+                    if b not in mid_pool:
+                        mid_pool.append(b)
+
+            expanded: list[str] = [first_b]
+            need_mid = target_shots - 2
+            seed_mid = list(chosen[1:-1])
+            cursor = 0
+            for idx_m in range(need_mid):
+                prev_b = expanded[-1]
+                is_before_last = idx_m == (need_mid - 1)
+                cand: str | None = None
+                if idx_m < len(seed_mid):
+                    s_b = seed_mid[idx_m]
+                    if s_b != prev_b and (not is_before_last or s_b != last_b):
+                        cand = s_b
+                if cand is None and mid_pool:
+                    for step in range(len(mid_pool)):
+                        p_b = mid_pool[(cursor + step) % len(mid_pool)]
+                        if p_b != prev_b and (not is_before_last or p_b != last_b):
+                            cand = p_b
+                            cursor = (cursor + step + 1) % len(mid_pool)
+                            break
+                if cand is None:
+                    cand = next((b for b in mid_pool if b != prev_b), first_b)
+                expanded.append(cand)
+            expanded.append(last_b)
+            chosen = expanded
+
     if len(chosen) > max(1, total_frames):
         chosen = chosen[: max(1, total_frames)]
 

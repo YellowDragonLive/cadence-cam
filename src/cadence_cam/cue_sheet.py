@@ -252,12 +252,50 @@ def reconcile_shots_with_cues(
                     mat[i, j] = sc + (0.15 if i == j else 0.0)
             row_ind, col_ind = linear_sum_assignment(-mat)
             if any(int(r) != int(c) for r, c in zip(row_ind, col_ind)):
+                had_adj_dup = any(
+                    segs[k]["spec"].brick_id == segs[k - 1]["spec"].brick_id
+                    for k in range(1, len(segs))
+                )
                 orig = [(segs[mid_idx[j]]["spec"], segs[mid_idx[j]]["raw"], segs[mid_idx[j]].get("pitch_override")) for j in range(m)]
                 for r, c in zip(row_ind, col_ind):
                     if int(r) != int(c):
                         stats["swaps"] += 1
                     tgt = segs[mid_idx[int(r)]]
                     tgt["spec"], tgt["raw"], tgt["pitch_override"] = orig[int(c)]
+                # 若原排单相邻不重复，换位后出现相邻同积木则在 mid_idx 内局部修复去重
+                if not had_adj_dup:
+                    for _ in range(2):
+                        fixed_any = False
+                        for pos in range(1, len(segs)):
+                            if segs[pos]["spec"].brick_id != segs[pos - 1]["spec"].brick_id:
+                                continue
+                            target_k = pos if pos in mid_idx else (pos - 1 if (pos - 1) in mid_idx else -1)
+                            if target_k < 0:
+                                continue
+                            b_cur = segs[target_k]["spec"].brick_id
+                            for alt_k in mid_idx:
+                                if alt_k == target_k:
+                                    continue
+                                b_alt = segs[alt_k]["spec"].brick_id
+                                if b_alt == b_cur:
+                                    continue
+                                ok_t = (target_k == 0 or segs[target_k - 1]["spec"].brick_id != b_alt) and (
+                                    target_k + 1 >= len(segs) or segs[target_k + 1]["spec"].brick_id != b_alt
+                                )
+                                ok_a = (alt_k == 0 or segs[alt_k - 1]["spec"].brick_id != b_cur) and (
+                                    alt_k + 1 >= len(segs) or segs[alt_k + 1]["spec"].brick_id != b_cur
+                                )
+                                if ok_t and ok_a:
+                                    segs[target_k]["spec"], segs[alt_k]["spec"] = segs[alt_k]["spec"], segs[target_k]["spec"]
+                                    segs[target_k]["raw"], segs[alt_k]["raw"] = segs[alt_k]["raw"], segs[target_k]["raw"]
+                                    segs[target_k]["pitch_override"], segs[alt_k]["pitch_override"] = (
+                                        segs[alt_k].get("pitch_override"),
+                                        segs[target_k].get("pitch_override"),
+                                    )
+                                    fixed_any = True
+                                    break
+                        if not fixed_any:
+                            break
 
     # ③ 大招禁切腿硬护栏（100% 兜底）
     guarded: list[dict[str, Any]] = []
@@ -277,7 +315,14 @@ def reconcile_shots_with_cues(
                     })
                     stats["stunt_splits"] += 1
                     continue
-            fb = "Low_Power" if (cut_style == "hard" and target_mode != "ai_ref") else "Establish_Full"
+            if cut_style == "hard" and target_mode != "ai_ref":
+                fb = "Low_Power"
+            elif str(seg.get("slot", "")).startswith("poetic_scroll"):
+                prev_bid = guarded[-1]["spec"].brick_id if guarded else ""
+                fb_pool = ("Scroll_Thirds_Lead", "Lyrical_Parallax", "Establish_Full")
+                fb = next((b for b in fb_pool if b != prev_bid), "Scroll_Thirds_Lead")
+            else:
+                fb = "Establish_Full"
             guarded.append({**seg, "spec": BRICK_CATALOG[fb], "raw": fb, "pitch_override": None})
             stats["stunt_upgrades"] += 1
         else:

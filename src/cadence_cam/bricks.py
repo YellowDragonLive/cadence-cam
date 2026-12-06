@@ -156,6 +156,18 @@ BRICK_CATALOG: dict[str, ShotBrickSpec] = {
         rig_move="extreme_wide_hold", move_strength=0.05, min_dur_sec=1.4,
         force_hard_cut=True,
     ),
+    # ---- 2 块中国画意境国风专属积木 (Guofeng Poetic Bricks v0.3) ----
+    "Scroll_Thirds_Lead": ShotBrickSpec(
+        "Scroll_Thirds_Lead", "画卷三分留白慢摇", "chorus", "full_body",
+        pitch_deg=-2.5, yaw_deg=16.0, fov_deg=25.0, fill_ratio=0.68,
+        rig_move="scroll_thirds", move_strength=0.16, min_dur_sec=3.0,
+    ),
+    "Sleeve_Finger_Follow": ShotBrickSpec(
+        "Sleeve_Finger_Follow", "兰花指追袖特写", "special", "waist_up",
+        pitch_deg=-1.5, yaw_deg=-18.0, fov_deg=26.0, fill_ratio=0.74,
+        rig_move="sleeve_follow", move_strength=0.15, min_dur_sec=2.4,
+        required_kinetic="hand_detail", min_kinetic_score=0.12,
+    ),
 }
 
 BRICK_ALIASES: dict[str, str] = {
@@ -225,6 +237,12 @@ BRICK_ALIASES: dict[str, str] = {
     "extreme_wide_outro": "Contrast_Extreme_Wide_Outro",
     "极远景硬切": "Contrast_Extreme_Wide_Outro",
     "孤影留白": "Contrast_Extreme_Wide_Outro",
+    "scroll_thirds": "Scroll_Thirds_Lead",
+    "三分留白": "Scroll_Thirds_Lead",
+    "画卷留白": "Scroll_Thirds_Lead",
+    "sleeve_follow": "Sleeve_Finger_Follow",
+    "追袖": "Sleeve_Finger_Follow",
+    "兰花指特写": "Sleeve_Finger_Follow",
 }
 
 

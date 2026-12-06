@@ -517,7 +517,13 @@ def compose_camera(
             float(np.mean(kin["hand_detail"][s0:s1])),
             float(np.mean(kin["spin_air"][s0:s1])),
         )
-        m_style = retrieve_master_style(spec.brick_id, dur_s, k_vec, bank)
+        m_style = retrieve_master_style(
+            spec.brick_id,
+            dur_s,
+            k_vec,
+            bank,
+            genre=("guofeng" if resolved_strategy == "poetic_scroll" else genre.lower()),
+        )
 
         if spec.rig_move == "legacy" and legacy_s30 is not None:
             seg_leg = legacy_s30[s0:s1].copy()
