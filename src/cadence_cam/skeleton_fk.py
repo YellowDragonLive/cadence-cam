@@ -246,11 +246,25 @@ def reconstruct_skeleton_trajectory(
         dv = np.diff(pts, axis=0, prepend=pts[:1])
         return np.linalg.norm(dv, axis=-1)
 
+    ground_y = (
+        min(0.0, float(np.percentile(np.minimum(l_foot[:, 1], r_foot[:, 1]), 10)))
+        if n > 0
+        else 0.0
+    )
+    foot_lift_max = np.maximum(0.0, np.maximum(l_foot[:, 1], r_foot[:, 1]) - ground_y)
+    both_feet_air = np.maximum(0.0, np.minimum(l_foot[:, 1], r_foot[:, 1]) - ground_y)
+    hip_drop_ratio = hip[:, 1] / max(float(rig.hip_y), 1.0)
+
     hip_dy = np.abs(np.diff(hip[:, 1], prepend=hip[0, 1]))
     foot_spd = _speed(l_foot) + _speed(r_foot)
     stance_w = np.linalg.norm(l_foot - r_foot, axis=-1)
     stance_dw = np.abs(np.diff(stance_w, prepend=stance_w[0]))
-    leg_power_raw = 1.6 * hip_dy + 1.0 * foot_spd + 1.2 * stance_dw
+    leg_power_raw = (
+        1.6 * hip_dy
+        + 1.0 * foot_spd
+        + 1.2 * stance_dw
+        + 2.2 * np.maximum(0.0, foot_lift_max - 0.18 * float(rig.hip_y))
+    )
 
     # 手部靠近头胸的精细表达：纯静止无动作时为 0，仅在手靠近脸/胸且实际运动时计分
     d_lh_face = np.linalg.norm(l_hand - face, axis=-1)
@@ -338,6 +352,9 @@ def reconstruct_skeleton_trajectory(
             "spine_tilt": spine_tilt_curve,
             "hand_front_reach": hand_front_reach,
             "lead_hand_is_right": lead_hand_is_right,
+            "foot_lift_max": foot_lift_max,
+            "both_feet_air": both_feet_air,
+            "hip_drop_ratio": hip_drop_ratio,
             "raw_leg_mean": round(float(np.mean(leg_power_raw)), 4),
             "raw_hand_mean": round(float(np.mean(hand_detail_raw)), 4),
             "raw_spin_mean": round(float(np.mean(spin_air_raw)), 4),

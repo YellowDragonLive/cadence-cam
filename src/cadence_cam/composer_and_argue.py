@@ -22,6 +22,12 @@ from cadence_cam.bricks import (
     resolve_brick_id,
     synthesize_brick_segment,
 )
+from cadence_cam.cue_sheet import (
+    check_stunt_crop_objections,
+    reconcile_shots_with_cues,
+    scan_rehearsal_cues,
+    summarize_cues_for_report,
+)
 from cadence_cam.motion_graph_bank import load_camera_bank, retrieve_master_style
 from cadence_cam.platform_paths import get_default_bank_path
 from cadence_cam.pmx_rig import read_pmx_rig_metrics
@@ -276,11 +282,13 @@ def _evaluate_dp_argue(
     *,
     target_mode: str,
     explicit_director: bool,
+    cues: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """合格摄影师审查：检查过密碎切、动作动力学严重失配、以及 AI 稳像红线冲突。"""
+    """合格摄影师审查：检查过密碎切、动作动力学严重失配、下肢大招切腿与 AI 稳像红线冲突。"""
     if not explicit_director:
         return [], []
     kin = skel["kinetics"]
+    stunt_objs = {o["segment_index"]: o for o in (check_stunt_crop_objections(allocated, cues) if cues else [])}
     objections: list[dict[str, Any]] = []
     alt_plan_a: list[str] = []
     alt_plan_b: list[str] = []
@@ -339,6 +347,13 @@ def _evaluate_dp_argue(
                 "detail": f"当前为 `--target ai_ref`（喂 Seedance/Kling 稳像模式），`{spec.brick_id}` 会诱发 AI 背景拉伸或身份闪烁，建议降级为 `Chorus_Arc` / `Idol_Cowboy`。",
             })
             alt_plan_a.append(f"{slot_lbl}:Idol_Cowboy")
+            alt_plan_b.append(f"{slot_lbl}:Establish_Full")
+            continue
+
+        # 4. 下肢大招禁切腿拦截（人工显式近景切掉高踢腿/腾空/深蹲）
+        if idx in stunt_objs:
+            objections.append(stunt_objs[idx])
+            alt_plan_a.append(f"{slot_lbl}:Low_Power")
             alt_plan_b.append(f"{slot_lbl}:Establish_Full")
             continue
 
@@ -453,20 +468,17 @@ def compose_camera(
     if strategy_profile is not None:
         allocated = anchor_stunt_windows(allocated, skel)
 
-    # 弯腰低头禁怼脸自动降级保护：避免在深弯腰/甩头拍到头皮与裙底（特技积木自带高位过渡不误降）
-    if not explicit_director:
-        sc_h = float(rig.height_scale)
-        for seg in allocated:
-            if seg["spec"].focus == "face_cu" and seg["spec"].brick_id == "Ending_Fairy_CU":
-                s0_c, s1_c = seg["s0"], seg["s1"]
-                min_fh = float(np.min(skel["face"][s0_c:s1_c, 1] - skel["hip"][s0_c:s1_c, 1]))
-                min_hf_y = float(np.min(skel["head_forward"][s0_c:s1_c, 1])) if "head_forward" in skel else 0.0
-                if min_fh < 4.3 * sc_h or min_hf_y < -0.52:
-                    seg["spec"] = BRICK_CATALOG["Idol_Cowboy"]
+    cues = scan_rehearsal_cues(skel, beats_json=beats_json)
+    cut_style = strategy_profile.cut_style if strategy_profile is not None else "hard"
+    allocated, reconcile_stats = reconcile_shots_with_cues(
+        allocated, skel, cues,
+        beats_f=beats_f, downbeats_f=downbeats_f,
+        explicit_director=explicit_director, cut_style=cut_style, target_mode=target_mode,
+    )
 
     # 合格摄影师 DP Argue 协商关卡
     objections, proposals = _evaluate_dp_argue(
-        allocated, skel, target_mode=target_mode, explicit_director=explicit_director,
+        allocated, skel, target_mode=target_mode, explicit_director=explicit_director, cues=cues,
     )
     if objections and (director_mode == "negotiate") and (not force_director):
         return {
@@ -591,6 +603,8 @@ def compose_camera(
         "rig": rig.to_dict(),
         "window": {"start_frame": sf, "end_frame": ef, "total_frames": n},
         "shots": shot_plan_report,
+        "action_cues": summarize_cues_for_report(cues, sf),
+        "reconcile_stats": reconcile_stats,
         "shield_stats": shield_stats,
     }
     plan_json_path.write_text(json.dumps(plan_payload, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -612,6 +626,8 @@ def compose_camera(
         "rig": rig.to_dict(),
         "window": {"start_frame": sf, "end_frame": ef, "total_frames": n},
         "shots": shot_plan_report,
+        "action_cues": summarize_cues_for_report(cues, sf),
+        "reconcile_stats": reconcile_stats,
         "shield_stats": shield_stats,
         "warnings": objections if force_director else [],
     }

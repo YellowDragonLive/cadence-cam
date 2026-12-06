@@ -291,8 +291,22 @@ def _focus_bounds_three(
         cz = 0.45 * chest[:, 2] + 0.55 * hip[:, 2]
         span_w = np.maximum(7.5 * sc, np.abs(l_hand[:, 0] - r_hand[:, 0]) + 2.4 * sc)
     elif focus == "thigh_hip":
-        top_y = head_top[:, 1] + 0.70 * sc
-        bot_y = np.maximum(0.0, knee_mid[:, 1] - 1.2 * sc)
+        has_stunt = bool(
+            len(hip) > 0
+            and (
+                float(np.max(np.maximum(l_foot[:, 1], r_foot[:, 1]))) >= 0.26 * skel["rig"].hip_y
+                or float(np.min(hip[:, 1])) <= 0.72 * skel["rig"].hip_y
+            )
+        )
+        if has_stunt:
+            top_y = np.maximum(
+                head_top[:, 1] + 0.80 * sc,
+                np.maximum(l_hand[:, 1], r_hand[:, 1]) + 0.6 * sc,
+            )
+            bot_y = np.minimum(0.0, np.minimum(l_foot[:, 1], r_foot[:, 1])) - 0.55 * sc
+        else:
+            top_y = head_top[:, 1] + 0.70 * sc
+            bot_y = np.maximum(0.0, knee_mid[:, 1] - 1.2 * sc)
         cx = 0.55 * hip[:, 0] + 0.25 * thigh_mid[:, 0] + 0.20 * face[:, 0]
         cz = 0.55 * hip[:, 2] + 0.25 * thigh_mid[:, 2] + 0.20 * face[:, 2]
         span_w = np.maximum(
