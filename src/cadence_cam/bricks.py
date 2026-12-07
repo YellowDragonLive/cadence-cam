@@ -624,6 +624,10 @@ GENRE_DEFAULT_PLANS: dict[str, tuple[str, ...]] = {
     "kpop": ("Establish_Full", "Idol_Cowboy", "Low_Power", "Killing_Bust_Push", "Ending_Fairy_CU"),
     "jazz": ("Body_Scan_Up", "Low_Power", "Silhouette_Rim_Profile", "Stage_Interaction_POV", "Ending_Fairy_CU"),
     "hiphop": ("Establish_Full", "Low_Power", "Footwork_Track", "Chorus_Arc", "Ending_Fairy_CU"),
-    "guofeng": ("Establish_Full", "Lyrical_Parallax", "Back_Turn_Reveal", "Ending_Fairy_CU"),
+    "guofeng": ("Scroll_Thirds_Lead", "Sleeve_Finger_Follow", "Lyrical_Parallax", "Back_Turn_Reveal", "Pullback_Wide_Outro"),
     "acg": ("Establish_Full", "Idol_Cowboy", "Stage_Interaction_POV", "Ending_Fairy_CU"),
+    "groove": ("Establish_Full", "Footwork_Track", "Low_Power", "Chorus_Arc", "Ending_Fairy_CU"),
+    "trendy_light": ("Establish_Full", "Footwork_Track", "Low_Power", "Chorus_Arc", "Ending_Fairy_CU"),
+    "electronic": ("Establish_Full", "Low_Power", "Vertigo_Punch", "Killing_Bust_Push", "Ending_Fairy_CU"),
+    "lyrical": ("Hand_Frame_Intro", "Lyrical_Parallax", "Silhouette_Rim_Profile", "Pullback_Wide_Outro"),
 }

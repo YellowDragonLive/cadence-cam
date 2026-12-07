@@ -21,6 +21,74 @@ from cadence_cam.bricks import BRICK_CATALOG, ShotBrickSpec
 
 FPS = 30.0
 
+VALID_CAMERA_OUTRO_MODES: tuple[str, ...] = ("none", "pullback_wide", "freeze_hold", "seamless_loop")
+_MEDIA_SUFFIXES: frozenset[str] = frozenset({
+    ".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac", ".mp4", ".mkv", ".mov", ".avi",
+})
+_MODEL_SUFFIXES: frozenset[str] = frozenset({".pmx", ".pmd"})
+
+
+def validate_camera_responsibility(motion_vmd: Path | str, outro_mode: str) -> str:
+    """职责边界前置门禁：拒绝音视频文件、PMX 模型错位输入及非法收尾模式。"""
+    p = Path(motion_vmd)
+    suf = p.suffix.lower()
+    if suf in _MEDIA_SUFFIXES:
+        raise ValueError(
+            f"RESPONSIBILITY_REJECTED [cadence-cam -> cadence-cut]: "
+            f"cadence-cam 仅负责 3D 镜头编排，不解码音视频文件 ({p.name})；"
+            f"请先由 cadence-cut 处理音频并传入人体动作 .vmd"
+        )
+    if suf in _MODEL_SUFFIXES:
+        raise ValueError(
+            f"RESPONSIBILITY_REJECTED [cadence-cam]: "
+            f"motion_vmd 参数不能传 PMX 模型 ({p.name})；"
+            f"请传给 pmx_path/--pmx，首位输入必须为人体动作 .vmd"
+        )
+    outro_norm = str(outro_mode or "none").strip().lower()
+    if outro_norm not in VALID_CAMERA_OUTRO_MODES:
+        raise ValueError(
+            f"RESPONSIBILITY_REJECTED [cadence-cam -> director_hub/cadence-post]: "
+            f"非法相机收尾模式 {outro_mode!r}；音频混响或平台档位翻译非摄影师职责，"
+            f"cadence-cam 仅接受 {VALID_CAMERA_OUTRO_MODES}"
+        )
+    return outro_norm
+
+
+def reconcile_outro_brick_items(
+    raw_items: list[dict[str, Any]],
+    outro_norm: str,
+    resolved_strategy: str,
+    brick_catalog: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """按收尾模式统一调和末镜与倒数第二镜积木（支持 pullback_wide 与 seamless_loop 首尾同景别闭环）。"""
+    if len(raw_items) < 2:
+        return raw_items
+    if outro_norm == "pullback_wide":
+        if raw_items[-2]["spec"].brick_id == "Pullback_Wide_Outro":
+            prev_id = raw_items[-3]["spec"].brick_id if len(raw_items) >= 3 else ""
+            cands = (
+                ("Lyrical_Parallax", "Back_Turn_Reveal")
+                if resolved_strategy == "poetic_scroll"
+                else ("Idol_Cowboy", "Establish_Full")
+            )
+            alt_b = next((c for c in cands if c != prev_id), cands[0])
+            raw_items[-2]["spec"], raw_items[-2]["raw"] = brick_catalog[alt_b], alt_b
+        raw_items[-1]["spec"] = brick_catalog["Pullback_Wide_Outro"]
+        raw_items[-1]["raw"] = "Pullback_Wide_Outro"
+    elif outro_norm == "seamless_loop":
+        first_spec = raw_items[0]["spec"]
+        first_id = first_spec.brick_id
+        if len(raw_items) >= 3 and raw_items[-2]["spec"].brick_id == first_id:
+            if resolved_strategy == "poetic_scroll":
+                alt_b = "Back_Turn_Reveal" if first_id == "Lyrical_Parallax" else "Lyrical_Parallax"
+            else:
+                alt_b = "Establish_Full" if first_id == "Idol_Cowboy" else "Idol_Cowboy"
+            raw_items[-2]["spec"], raw_items[-2]["raw"] = brick_catalog[alt_b], alt_b
+        raw_items[-1]["spec"] = first_spec
+        raw_items[-1]["raw"] = first_id
+        raw_items[-1]["suppress_hard_cut"] = True
+    return raw_items
+
 
 @dataclass(frozen=True)
 class CameraStrategyProfile:
@@ -196,6 +264,31 @@ def resolve_strategy_id(name: str | None) -> str:
         return STRATEGY_ALIASES[raw]
     valid = ", ".join(["auto", *CAMERA_STRATEGY_PROFILES.keys()])
     raise ValueError(f"未知运镜策略: {raw!r}，可用策略: {valid}")
+
+
+_GENRE_STRATEGY_MAP: dict[str, str] = {
+    "guofeng": "poetic_scroll",
+    "guofeng_shenyun": "poetic_scroll",
+    "lyrical": "cinema_shenhe",
+    "lyrical_grace": "cinema_shenhe",
+    "jazz": "cinema_shenhe",
+    "acg": "intimate_fancam",
+    "acg_idol": "intimate_fancam",
+    "kpop": "kpop_power_cut",
+    "groove": "kpop_power_cut",
+    "trendy_light": "kpop_power_cut",
+    "hiphop": "kpop_power_cut",
+    "electronic": "kpop_power_cut",
+    "pop_street": "kpop_power_cut",
+}
+
+
+def recommend_strategy_for_genre(genre: str, *, target_mode: str = "social") -> str:
+    """按舞种与终端模式自动推荐电影运镜策略 ID（`ai_ref` 统一走零硬切稳像直拍）。"""
+    if str(target_mode or "social").strip().lower() == "ai_ref":
+        return "intimate_fancam"
+    g = str(genre or "kpop").strip().lower()
+    return _GENRE_STRATEGY_MAP.get(g, "kpop_power_cut")
 
 
 def build_strategy_brick_items(

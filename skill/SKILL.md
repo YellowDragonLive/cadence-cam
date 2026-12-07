@@ -7,7 +7,7 @@ description: 跨平台 3D 舞蹈虚拟摄影指导（Win/macOS/Linux 统一 `bin
 
 **三端统一入口**（Windows / macOS / Linux 统一 `bin/cadence-cam`，自动锁 `.venv`）：
 `bin/cadence-cam <子命令> [参数] --json`
-> **唯一职责与禁区**：3D 虚拟摄影指导——只吃人体 `.vmd` + `.pmx` + 可选 `--beats-json`，产出防穿帮相机 `.vmd`（支持强拍磁吸与 `--outro-mode seamless_loop|freeze_hold`）及 0.3s 线框表；**绝不解码音频、绝不改人体骨骼、绝不碰渲染与 2D 滤镜**。
+> **唯一职责与拒单铁律**：3D 虚拟摄影指导——只吃人体 `.vmd` + `.pmx` + 可选 `--beats-json`，产出防穿帮相机 `.vmd`（支持强拍磁吸与 `--outro-mode none|pullback_wide|freeze_hold|seamless_loop`，其中 `seamless_loop` 原生首尾同景别零硬切闭环）及 0.3s 线框表；**绝不解码音频、绝不改人体骨骼、绝不碰渲染与 2D 滤镜**。越界输入（音视频 / PMX 错位 / 纯相机 VMD / 非法收尾档位）一律抛出 `RESPONSIBILITY_REJECTED [cadence-cam -> <correct_owner>]: ` 拒单并指明正确归属模块。
 
 ## 意图路由表
 

@@ -44,10 +44,9 @@ from cadence_cam.retarget_and_diagnose import (
     retarget_camera,
 )
 from cadence_cam.strategies import (
-    CameraStrategyProfile,
-    anchor_stunt_windows,
-    build_strategy_brick_items,
-    resolve_strategy_id,
+    CameraStrategyProfile, anchor_stunt_windows, build_strategy_brick_items,
+    recommend_strategy_for_genre, reconcile_outro_brick_items, resolve_strategy_id,
+    validate_camera_responsibility,
 )
 from cadence_cam.stunt_bricks import blend_camera_transition_spherical
 from cadence_cam.skeleton_fk import FK_REQUIRED_BONES, reconstruct_skeleton_trajectory
@@ -92,7 +91,12 @@ def _load_beats_frames(
     p = Path(beats_json)
     if not p.is_file():
         raise FileNotFoundError(f"拍点网格文件不存在: {p}")
-    data = json.loads(p.read_text(encoding="utf-8"))
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return [], []
+    if not isinstance(data, dict):
+        return [], []
     beats_sec = data.get("beats_sec") or []
     downbeats_sec = data.get("downbeats_sec") or []
     beats_f = sorted({int(round(float(t) * FPS)) - sf for t in beats_sec if 0 < int(round(float(t) * FPS)) - sf < n})
@@ -417,8 +421,11 @@ def compose_camera(
     outro_mode: str = "none",
 ) -> dict[str, Any]:
     """积木化镜头编排主引擎：支持自动排单、导演口述搭积木、`DP Argue` 协商与人类大师 Bezier 注入。"""
+    outro_norm = validate_camera_responsibility(motion_vmd, outro_mode)
     rig = read_pmx_rig_metrics(pmx_path)
     bones = read_vmd_bones(motion_vmd, bone_filter=FK_REQUIRED_BONES)
+    if not bones and read_vmd_cameras(motion_vmd):
+        raise ValueError(f"RESPONSIBILITY_REJECTED [cadence-cam]: 输入 VMD ({Path(motion_vmd).name}) 为纯相机镜头文件（0 骨骼帧），不能作为人体动作编排新镜头；老镜头体检或竖屏重构请改调 diagnose / retarget")
     skel = reconstruct_skeleton_trajectory(bones, rig, start_frame=start_frame, end_frame=end_frame)
     sf, ef = skel["start_frame"], skel["end_frame"]
     n = skel["total_frames"]
@@ -426,35 +433,25 @@ def compose_camera(
     asp = parse_aspect_ratio(aspect)
 
     explicit_director = bool(plan_str and plan_str.strip())
-    outro_norm = str(outro_mode or "none").strip().lower()
     resolved_strategy = resolve_strategy_id(strategy)
     strategy_profile: CameraStrategyProfile | None = None
     if explicit_director:
         raw_items = _parse_plan_string(str(plan_str))
     elif resolved_strategy != "auto":
         strategy_profile, raw_items = build_strategy_brick_items(resolved_strategy, n, edition=edition)
+    elif dur_total > 18.0:
+        auto_strat = recommend_strategy_for_genre(genre, target_mode=target_mode)
+        resolved_strategy = auto_strat
+        strategy_profile, raw_items = build_strategy_brick_items(auto_strat, n, edition=edition)
     else:
-        # 自动排单：17~25s 快歌采用 6 镜紧凑对偶编排（标杆 1 pullback_wide 近起远收 / 标杆 2 远起近收）
-        g_low = genre.lower()
+        # 自动排单：17~18s 快歌采用 6 镜紧凑对偶编排（标杆 1 pullback_wide 近起远收 / 标杆 2 远起近收）
+        g_alias = {"guofeng_shenyun": "guofeng", "lyrical_grace": "lyrical", "acg_idol": "acg", "pop_street": "kpop"}
+        g_low = g_alias.get(genre.strip().lower(), genre.strip().lower())
         if dur_total >= 17.0 and g_low in ("kpop", "jazz", "hiphop"):
             if outro_norm == "pullback_wide":
-                chosen = [
-                    "Killing_Bust_Push",
-                    "Idol_Cowboy",
-                    "Low_Power",
-                    "Killing_Bust_Push",
-                    "Idol_Cowboy",
-                    "Pullback_Wide_Outro",
-                ]
+                chosen = ["Killing_Bust_Push", "Idol_Cowboy", "Low_Power", "Killing_Bust_Push", "Idol_Cowboy", "Pullback_Wide_Outro"]
             else:
-                chosen = [
-                    "Establish_Full",
-                    "Idol_Cowboy",
-                    "Low_Power",
-                    "Killing_Bust_Push",
-                    "Idol_Cowboy",
-                    "Ending_Fairy_CU",
-                ]
+                chosen = ["Establish_Full", "Idol_Cowboy", "Low_Power", "Killing_Bust_Push", "Idol_Cowboy", "Ending_Fairy_CU"]
         else:
             base_seq = list(GENRE_DEFAULT_PLANS.get(g_low, GENRE_DEFAULT_PLANS["kpop"]))
             max_bricks = max(1, min(len(base_seq), int(max(1.0, dur_total // 3.4))))
@@ -464,9 +461,10 @@ def compose_camera(
                 chosen = [base_seq[0], base_seq[-1]]
             else:
                 chosen = [base_seq[0]] + base_seq[1 : max_bricks - 1] + [base_seq[-1]]
-            if outro_norm == "pullback_wide" and len(chosen) >= 2:
-                chosen[-1] = "Pullback_Wide_Outro"
         raw_items = [{"slot": "auto", "spec": BRICK_CATALOG[b], "raw": b, "pitch_override": None} for b in chosen]
+
+    if not explicit_director:
+        raw_items = reconcile_outro_brick_items(raw_items, outro_norm, resolved_strategy, BRICK_CATALOG)
 
     beats_f, downbeats_f = _load_beats_frames(beats_json, sf, n)
     cues = scan_rehearsal_cues(skel, beats_json=beats_json)
@@ -524,8 +522,10 @@ def compose_camera(
             float(np.mean(kin["hand_detail"][s0:s1])),
             float(np.mean(kin["spin_air"][s0:s1])),
         )
+        g_req = genre.lower()
         m_style = retrieve_master_style(
-            spec.brick_id, dur_s, k_vec, bank, genre=("guofeng" if resolved_strategy == "poetic_scroll" else genre.lower()),
+            spec.brick_id, dur_s, k_vec, bank,
+            genre=("guofeng" if (resolved_strategy == "poetic_scroll" or g_req in ("guofeng", "guofeng_shenyun")) else g_req),
         )
 
         if spec.rig_move == "legacy" and legacy_s30 is not None:
@@ -556,7 +556,7 @@ def compose_camera(
             interp_map[fi] = m_style["interp24"]
 
         if idx > 0:
-            use_hard_cut = (target_mode != "ai_ref") and (
+            use_hard_cut = (target_mode != "ai_ref") and (not seg.get("suppress_hard_cut")) and (
                 bool(spec.force_hard_cut)
                 or (strategy_profile is None)
                 or (strategy_profile.cut_style == "hard")
@@ -587,7 +587,7 @@ def compose_camera(
     shielded, shield_stats = apply_collision_and_floor_shield(
         cam_full, skel, hard_cuts=hard_cuts, smooth_alpha=0.25 if target_mode == "ai_ref" else 0.34,
     )
-    shielded = _apply_camera_outro_mode(shielded, outro_mode, hard_cuts=hard_cuts)
+    shielded = _apply_camera_outro_mode(shielded, outro_norm, hard_cuts=hard_cuts)
     beats_actually_snapped = any(bool(seg.get("beat_snapped")) for seg in allocated)
 
     rig_baked = rig.source != "standard_tda"

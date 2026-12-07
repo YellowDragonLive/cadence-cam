@@ -31,7 +31,10 @@ def load_external_cues(beats_json: Path | str | None, sf: int, n: int) -> dict[s
     empty: dict[str, Any] = {"delivery_profile": None, "phrase_cuts_frames": [], "curtain_call_window_frames": None, "action_cues": []}
     if not beats_json or not Path(beats_json).is_file():
         return empty
-    data = json.loads(Path(beats_json).read_text(encoding="utf-8"))
+    try:
+        data = json.loads(Path(beats_json).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return empty
     if not isinstance(data, dict):
         return empty
 
