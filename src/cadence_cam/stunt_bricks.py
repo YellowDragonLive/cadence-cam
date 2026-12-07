@@ -385,6 +385,8 @@ def synthesize_stunt_brick(
         return three_pose_to_vmd_cam(cam_pos, tgt_smooth, fov_deg=fov_arr, roll_rad=roll_arr)
 
     # 4. extreme_wide_hold (`Contrast_Extreme_Wide_Outro` · 尾拍极远景孤影留白)
+    from cadence_cam.bricks import _solve_unoccluded_face_yaw_deg
+
     fov_base = 28.0 if target_mode == "ai_ref" else float(spec.fov_deg)
     fov_arr = np.full(length, fov_base, dtype=np.float64)
     top_y = head_top[:, 1] + 1.2 * sc
@@ -402,7 +404,8 @@ def synthesize_stunt_brick(
     dist_arr = dist_base * (1.00 + 0.05 * u_smooth)
     pitch_val = float(spec.pitch_deg if pitch_override_deg is None else pitch_override_deg)
     pitch_arr = np.full(length, math.radians(pitch_val), dtype=np.float64)
-    yaw_arr = char_yaw_mean + np.radians(float(spec.yaw_deg) * mirror + float(yaw_offset_deg))
+    yaw_deg = _solve_unoccluded_face_yaw_deg(skel, s0, s1, float(spec.yaw_deg) * mirror + float(yaw_offset_deg))
+    yaw_arr = np.full(length, math.radians(yaw_deg), dtype=np.float64)
     roll_arr = np.zeros(length, dtype=np.float64)
     cam_pos = _spherical_cam_pos(tgt_smooth, dist_arr, pitch_arr, yaw_arr)
     return three_pose_to_vmd_cam(cam_pos, tgt_smooth, fov_deg=fov_arr, roll_rad=roll_arr)

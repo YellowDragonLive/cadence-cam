@@ -402,14 +402,27 @@ def _solve_unoccluded_face_yaw_deg(
 
     hf_xz = np.array([hf3[0], 0.0, hf3[2]], dtype=np.float64)
     hf_n = float(np.linalg.norm(hf_xz))
-    hf_xz = hf_xz / hf_n if hf_n > 1e-5 else np.array([0.0, 0.0, -1.0])
+    hf_valid = ("head_forward" in skel) and hf_n > 1e-5
+    hf_xz = hf_xz / hf_n if hf_valid else np.array([0.0, 0.0, -1.0])
 
     bf_xz = np.array([bf3[0], 0.0, bf3[2]], dtype=np.float64)
     bf_n = float(np.linalg.norm(bf_xz))
-    bf_xz = bf_xz / bf_n if bf_n > 1e-5 else np.array([0.0, 0.0, -1.0])
+    bf_valid = ("body_forward" in skel) and bf_n > 1e-5
+    bf_xz = bf_xz / bf_n if bf_valid else np.array([0.0, 0.0, -1.0])
 
-    head_yaw_deg = math.degrees(math.atan2(hf_xz[0], -hf_xz[2]))
-    target_pref_deg = float(np.clip(head_yaw_deg + base_yaw_deg, -95.0, 95.0))
+    if hf_valid and bf_valid:
+        front_xz = 0.55 * hf_xz + 0.45 * bf_xz
+        fn = float(np.linalg.norm(front_xz))
+        front_xz = front_xz / fn if fn > 1e-5 else hf_xz
+    elif hf_valid:
+        front_xz = hf_xz
+    elif bf_valid:
+        front_xz = bf_xz
+    else:
+        front_xz = np.array([0.0, 0.0, -1.0], dtype=np.float64)
+
+    subject_yaw_deg = math.degrees(math.atan2(front_xz[0], -front_xz[2]))
+    center_deg = subject_yaw_deg + float(base_yaw_deg)
 
     arm_segs: list[tuple[np.ndarray, np.ndarray]] = []
     for k_a, k_b in (("l_sh", "l_elbow"), ("l_elbow", "l_hand"), ("r_sh", "r_elbow"), ("r_elbow", "r_hand")):
@@ -417,10 +430,11 @@ def _solve_unoccluded_face_yaw_deg(
             arm_segs.append((_m3(k_a), _m3(k_b)))
 
     clear_r = 1.45 * sc
-    best_deg = float(base_yaw_deg)
+    best_deg = center_deg
     best_score = -1e9
-    for cand_deg in range(-95, 96, 5):
-        rad = math.radians(float(cand_deg))
+    for offset in range(-95, 96, 5):
+        cand_deg = center_deg + float(offset)
+        rad = math.radians(cand_deg)
         to_cam = np.array([math.sin(rad), 0.0, -math.cos(rad)], dtype=np.float64)
         face_align = float(np.dot(to_cam, hf_xz))
         body_align = float(np.dot(to_cam, bf_xz))
@@ -436,12 +450,15 @@ def _solve_unoccluded_face_yaw_deg(
                 ratio = (clear_r - d_seg) / max(clear_r, 1e-5)
                 occ_pen += 4.2 * (ratio ** 2)
 
-        pref_pen = 0.05 * abs(float(cand_deg) - target_pref_deg) / 60.0
+        pref_pen = 0.05 * abs(float(offset)) / 60.0
         score = 0.85 * face_align + 0.75 * body_align - back_pen - occ_pen - pref_pen
         if score > best_score:
             best_score = score
-            best_deg = float(cand_deg)
-    return best_deg
+            best_deg = cand_deg
+    norm_deg = (best_deg + 180.0) % 360.0 - 180.0
+    if norm_deg == -180.0 and best_deg > 0.0:
+        norm_deg = 180.0
+    return float(norm_deg)
 
 
 def synthesize_brick_segment(
@@ -531,7 +548,10 @@ def synthesize_brick_segment(
         pitch_deg = -2.0
     else:
         pitch_deg = float(spec.pitch_deg)
-    if spec.focus in ("face_cu", "hands_face", "waist_up") and abs(base_yaw_deg) < 45.0:
+    if (
+        (spec.focus in ("face_cu", "hands_face", "waist_up") and abs(base_yaw_deg) < 45.0)
+        or spec.brick_id in ("Pullback_Wide_Outro", "Contrast_Extreme_Wide_Outro")
+    ):
         yaw_deg = _solve_unoccluded_face_yaw_deg(skel, s0, s1, base_yaw_deg + float(yaw_offset_deg))
     else:
         yaw_deg = base_yaw_deg + float(yaw_offset_deg)

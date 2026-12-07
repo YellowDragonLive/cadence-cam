@@ -171,6 +171,7 @@ def _allocate_brick_windows(
     *,
     beats_f: list[int] | None = None,
     downbeats_f: list[int] | None = None,
+    curtain_win: list[int] | None = None,
 ) -> list[dict[str, Any]]:
     """将积木列表映射为互不重叠且完整覆盖 `[0, n)` 的相对帧区间，并按动作动力学峰值做语义吸附。"""
     n = skel["total_frames"]
@@ -220,14 +221,16 @@ def _allocate_brick_windows(
             })
         return allocated
 
-    # 语义槽均分 + 末镜收尾控长（1.8s~2.4s） + 动力学峰值微调吸附（不产生缝隙或越界）
+    # 语义槽均分 + 末镜收尾控长（无谢幕窗时 1.8s~2.4s，有谢幕窗时放宽至最长 ~4.5s） + 动力学峰值微调吸附
     last_is_outro = (
         k_cnt >= 2
         and (n / FPS) >= 12.0
         and items[-1]["spec"].brick_id in ("Ending_Fairy_CU", "Pullback_Wide_Outro", "Contrast_Extreme_Wide_Outro")
     )
+    has_curtain = bool(curtain_win and len(curtain_win) >= 2 and last_is_outro)
     if last_is_outro:
-        outro_f = int(round(2.1 * FPS))
+        max_outro_f = int(round(4.5 * FPS)) if has_curtain else int(round(2.5 * FPS))
+        outro_f = (n - max(n - max_outro_f, int(curtain_win[0]))) if has_curtain else int(round(2.1 * FPS))
         body_end = max(int(round((k_cnt - 1) * 1.6 * FPS)), n - outro_f)
         body_end = min(n - int(round(1.6 * FPS)), body_end)
         edges = [int(round(i * body_end / (k_cnt - 1))) for i in range(k_cnt)] + [n]
@@ -242,6 +245,8 @@ def _allocate_brick_windows(
         min_prev = max(24, int(math.ceil(prev_spec.min_dur_sec * FPS)))
         min_next = max(24, int(math.ceil(next_spec.min_dur_sec * FPS)))
         if last_is_outro and i == k_cnt - 1:
+            if has_curtain:
+                continue
             lo = max(edges[i - 1] + min_prev, n - int(round(2.5 * FPS)))
             hi = min(n - int(round(1.6 * FPS)), n - min_next)
         else:
@@ -464,11 +469,13 @@ def compose_camera(
         raw_items = [{"slot": "auto", "spec": BRICK_CATALOG[b], "raw": b, "pitch_override": None} for b in chosen]
 
     beats_f, downbeats_f = _load_beats_frames(beats_json, sf, n)
-    allocated = _allocate_brick_windows(raw_items, skel, beats_f=beats_f, downbeats_f=downbeats_f)
+    cues = scan_rehearsal_cues(skel, beats_json=beats_json)
+    allocated = _allocate_brick_windows(
+        raw_items, skel, beats_f=beats_f, downbeats_f=downbeats_f, curtain_win=cues.get("curtain_call_window_frames"),
+    )
     if strategy_profile is not None:
         allocated = anchor_stunt_windows(allocated, skel)
 
-    cues = scan_rehearsal_cues(skel, beats_json=beats_json)
     cut_style = strategy_profile.cut_style if strategy_profile is not None else "hard"
     allocated, reconcile_stats = reconcile_shots_with_cues(
         allocated, skel, cues,
@@ -518,11 +525,7 @@ def compose_camera(
             float(np.mean(kin["spin_air"][s0:s1])),
         )
         m_style = retrieve_master_style(
-            spec.brick_id,
-            dur_s,
-            k_vec,
-            bank,
-            genre=("guofeng" if resolved_strategy == "poetic_scroll" else genre.lower()),
+            spec.brick_id, dur_s, k_vec, bank, genre=("guofeng" if resolved_strategy == "poetic_scroll" else genre.lower()),
         )
 
         if spec.rig_move == "legacy" and legacy_s30 is not None:
@@ -539,20 +542,14 @@ def compose_camera(
                     if s0 < lc < s1:
                         hard_cuts.append(lc)
         else:
-            # 相邻非特写镜头交替施加轻量正反打水平偏角，奇数 edition 自动镜像水平象限实现同舞正交
+            # 相邻非特写/非收尾镜头交替施加轻量正反打水平偏角，奇数 edition 自动镜像水平象限实现同舞正交
             az_mirror = -1.0 if (int(edition) % 2 == 1) else 1.0
-            alt_yaw = (12.0 if (idx % 2 == 0) else -12.0) * az_mirror if (not explicit_director and idx > 0 and spec.focus not in ("face_cu", "hands_face")) else 0.0
+            is_outro_brick = spec.brick_id in ("Ending_Fairy_CU", "Pullback_Wide_Outro", "Contrast_Extreme_Wide_Outro")
+            alt_yaw = (12.0 if (idx % 2 == 0) else -12.0) * az_mirror if (not explicit_director and idx > 0 and not is_outro_brick and spec.focus not in ("face_cu", "hands_face")) else 0.0
             cam_full[s0:s1] = synthesize_brick_segment(
-                spec,
-                skel,
-                s0,
-                s1,
-                aspect=asp,
-                target_mode=target_mode,
-                master_style=m_style,
-                pitch_override_deg=seg.get("pitch_override"),
-                yaw_offset_deg=alt_yaw,
-                azimuth_mirror=az_mirror,
+                spec, skel, s0, s1,
+                aspect=asp, target_mode=target_mode, master_style=m_style,
+                pitch_override_deg=seg.get("pitch_override"), yaw_offset_deg=alt_yaw, azimuth_mirror=az_mirror,
             )
 
         for fi in range(s0, s1):

@@ -143,11 +143,54 @@ def scan_rehearsal_cues(skel: dict[str, Any], *, beats_json: Path | str | None =
 
     action_cues.extend(dict(c) for c in ext["action_cues"] if c["kind"] != "lower_body_stunt")
     action_cues.sort(key=lambda x: (x["start_frame"], x["kind"]))
+
+    # 若未传外部谢幕窗且总长 >= 8s，扫描末尾 <= 5s 内直达末帧且 >= 1.5s 的原地收势段
+    curtain_win = ext["curtain_call_window_frames"]
+    if (
+        curtain_win is None
+        and n >= 240
+        and all(k in skel for k in ("hip", "l_foot", "r_foot"))
+    ):
+        sc_h = max(float(skel["rig"].height_scale), 0.2)
+        hip_arr = np.asarray(skel["hip"], dtype=np.float64)
+        lf_arr = np.asarray(skel["l_foot"], dtype=np.float64)
+        rf_arr = np.asarray(skel["r_foot"], dtype=np.float64)
+        hip_xz_vel = np.linalg.norm(np.diff(hip_arr[:, [0, 2]], axis=0, prepend=hip_arr[:1, [0, 2]]), axis=-1)
+        lf_xz_vel = np.linalg.norm(np.diff(lf_arr[:, [0, 2]], axis=0, prepend=lf_arr[:1, [0, 2]]), axis=-1)
+        rf_xz_vel = np.linalg.norm(np.diff(rf_arr[:, [0, 2]], axis=0, prepend=rf_arr[:1, [0, 2]]), axis=-1)
+        foot_xz_vel = np.maximum(lf_xz_vel, rf_xz_vel)
+        still_m = (foot_lift < 0.12 * hip_y) & (hip_xz_vel < 0.06 * sc_h) & (foot_xz_vel < 0.06 * sc_h)
+
+        tail_s0 = max(0, n - 150)
+        tail_still = still_m[tail_s0:n].copy()
+        t_len = len(tail_still)
+        idx_t = 0
+        while idx_t < t_len:
+            if not tail_still[idx_t]:
+                j_t = idx_t
+                while j_t < t_len and not tail_still[j_t]:
+                    j_t += 1
+                if idx_t > 0 and j_t < t_len and (j_t - idx_t) <= 4:
+                    tail_still[idx_t:j_t] = True
+                idx_t = j_t
+            else:
+                idx_t += 1
+        if t_len >= 45 and int(np.sum(tail_still[-8:])) >= 5:
+            last_true = t_len - 1
+            while last_true >= 0 and not tail_still[last_true]:
+                last_true -= 1
+            if (t_len - 1 - last_true) <= 3:
+                c0_rel = last_true
+                while c0_rel > 0 and tail_still[c0_rel - 1]:
+                    c0_rel -= 1
+                if (t_len - c0_rel) >= 45:
+                    curtain_win = [tail_s0 + c0_rel, n]
+
     return {
         "cues_schema": "cadence_cues.v1",
         "delivery_profile": ext["delivery_profile"],
         "phrase_cuts_frames": ext["phrase_cuts_frames"],
-        "curtain_call_window_frames": ext["curtain_call_window_frames"],
+        "curtain_call_window_frames": curtain_win,
         "stunt_mask": stunt_mask,
         "action_cues": action_cues,
     }
@@ -196,13 +239,25 @@ def reconcile_shots_with_cues(
         if c.get("kind") == "hands_face_micro":
             hand_mask[int(c["start_frame"]) : int(c["end_frame"])] = True
 
-    # ① 谢幕窗与换句边界对齐
+    # ① 谢幕窗与换句边界对齐（放宽尾镜对齐上限至 ~4.5s 舞台谢幕窗，并保障前置段 min_dur_sec）
     curtain_win = cues.get("curtain_call_window_frames")
     if curtain_win and len(segs) >= 2 and segs[-1]["spec"].brick_id in OUTRO_BRICK_IDS:
-        lo = segs[-2]["s0"] + max(24, int(math.ceil(segs[-2]["spec"].min_dur_sec * FPS)))
-        hi = segs[-1]["s1"] - max(24, int(math.ceil(segs[-1]["spec"].min_dur_sec * FPS)))
-        if lo <= hi:
-            new_e = max(lo, min(hi, int(curtain_win[0])))
+        max_outro_cover = int(round(4.5 * FPS))
+        min_last = max(24, int(math.ceil(segs[-1]["spec"].min_dur_sec * FPS)))
+        hi = segs[-1]["s1"] - min_last
+        min_durs = [max(24, int(math.ceil(s["spec"].min_dur_sec * FPS))) for s in segs[:-1]]
+        min_total_body = segs[0]["s0"] + sum(min_durs)
+        if min_total_body <= hi:
+            raw_target = max(int(curtain_win[0]), segs[-1]["s1"] - max_outro_cover)
+            new_e = max(min_total_body, min(hi, raw_target))
+            # 若目标边界早于倒数第二镜的最短终点，按顺序向上游压缩前置镜（严守各自 min_dur_sec）
+            need_end = new_e
+            for k in range(len(segs) - 2, 0, -1):
+                if segs[k]["s0"] <= need_end - min_durs[k]:
+                    break
+                segs[k]["s0"] = need_end - min_durs[k]
+                segs[k - 1]["s1"] = segs[k]["s0"]
+                need_end = segs[k]["s0"]
             segs[-2]["s1"], segs[-1]["s0"], stats["curtain_aligned"] = new_e, new_e, True
 
     phrase_cuts = cues.get("phrase_cuts_frames") or []
@@ -300,7 +355,7 @@ def reconcile_shots_with_cues(
     # ③ 大招禁切腿硬护栏（100% 兜底）
     guarded: list[dict[str, Any]] = []
     bf_list, df_list = beats_f or [], downbeats_f or []
-    for seg in segs:
+    for idx_seg, seg in enumerate(segs):
         spec: ShotBrickSpec = seg["spec"]
         s0, s1 = seg["s0"], seg["s1"]
         if spec.focus in CROP_RISK_FOCUSES and s1 > s0 and int(np.sum(stunt_mask[s0:s1])) >= 6:
@@ -319,8 +374,12 @@ def reconcile_shots_with_cues(
                 fb = "Low_Power"
             elif str(seg.get("slot", "")).startswith("poetic_scroll"):
                 prev_bid = guarded[-1]["spec"].brick_id if guarded else ""
+                next_bid = segs[idx_seg + 1]["spec"].brick_id if idx_seg + 1 < len(segs) else ""
                 fb_pool = ("Scroll_Thirds_Lead", "Lyrical_Parallax", "Establish_Full")
-                fb = next((b for b in fb_pool if b != prev_bid), "Scroll_Thirds_Lead")
+                fb = next(
+                    (b for b in fb_pool if b != prev_bid and b != next_bid),
+                    next((b for b in fb_pool if b != prev_bid), "Scroll_Thirds_Lead"),
+                )
             else:
                 fb = "Establish_Full"
             guarded.append({**seg, "spec": BRICK_CATALOG[fb], "raw": fb, "pitch_override": None})

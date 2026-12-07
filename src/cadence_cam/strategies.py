@@ -122,7 +122,7 @@ CAMERA_STRATEGY_PROFILES: dict[str, CameraStrategyProfile] = {
         ),
         edition_variants=(
             ("Scroll_Thirds_Lead", "Sleeve_Finger_Follow", "Lyrical_Parallax", "Silhouette_Rim_Profile", "Back_Turn_Reveal", "Pullback_Wide_Outro"),
-            ("Establish_Full", "Scroll_Thirds_Lead", "Sleeve_Finger_Follow", "Lyrical_Parallax", "Spine_Dutch_Groove", "Pullback_Wide_Outro"),
+            ("Establish_Full", "Scroll_Thirds_Lead", "Sleeve_Finger_Follow", "Lyrical_Parallax", "Silhouette_Rim_Profile", "Pullback_Wide_Outro"),
             ("Back_Turn_Reveal", "Scroll_Thirds_Lead", "Lyrical_Parallax", "Sleeve_Finger_Follow", "Silhouette_Rim_Profile", "Pullback_Wide_Outro"),
         ),
         recommended_genres=("guofeng", "acg"),
